@@ -26,15 +26,15 @@ namespace ZplLabelLite
         private static readonly Color SuccessColor = Color.FromArgb(21, 128, 61);
         private static readonly Color ErrorColor = Color.FromArgb(220, 38, 38);
 
+        private const string PrinterHost = "10.85.21.231";
+        private const int PrinterPort = 9100;
+        private const int PrintCopies = 1;
+
         private readonly string settingsPath;
         private List<LabelItem> items;
         private FlowLayoutPanel itemList;
         private Label countLabel;
-        private TextBox ipBox;
-        private TextBox portBox;
-        private NumericUpDown copiesBox;
         private Button printButton;
-        private Button testButton;
         private Label statusLabel;
         private PreviewControl preview;
         private ToolTip tips;
@@ -71,7 +71,7 @@ namespace ZplLabelLite
             Text = "ZPL 标签打印 Lite";
             Rectangle workArea = Screen.PrimaryScreen.WorkingArea;
             int windowWidth = Math.Min(1060, workArea.Width - 60);
-            int windowHeight = Math.Min(700, workArea.Height - 80);
+            int windowHeight = Math.Min(620, workArea.Height - 80);
             if (windowWidth < 960)
             {
                 windowWidth = Math.Min(960, workArea.Width);
@@ -122,12 +122,11 @@ namespace ZplLabelLite
             right.Padding = Padding.Empty;
             right.BackColor = Color.White;
             right.ColumnCount = 1;
-            right.RowCount = 4;
+            right.RowCount = 3;
             right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             right.RowStyles.Add(new RowStyle(SizeType.Absolute, 54f));
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 150f));
-            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 130f));
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 120f));
             root.Controls.Add(right, 1, 0);
 
             Panel header = new Panel();
@@ -179,41 +178,6 @@ namespace ZplLabelLite
             itemList.Padding = new Padding(14, 4, 14, 4);
             right.Controls.Add(itemList, 0, 1);
 
-            Panel printer = new Panel();
-            printer.Dock = DockStyle.Fill;
-            printer.Margin = Padding.Empty;
-            printer.BackColor = Color.White;
-            printer.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(Color.FromArgb(241, 245, 249)))
-                {
-                    e.Graphics.DrawLine(pen, 0, 0, printer.Width, 0);
-                }
-            };
-            right.Controls.Add(printer, 0, 2);
-
-            AddSection(printer, "打印机设置", 16, 8);
-
-            AddFieldLabel(printer, "打印机 IP", 16, 34);
-            AddFieldLabel(printer, "端口", 222, 34);
-            AddFieldLabel(printer, "份数", 288, 34);
-
-            ipBox = AddInput(printer, 16, 51, 198);
-            portBox = AddInput(printer, 222, 51, 58);
-            copiesBox = AddNumeric(printer, 288, 51, 72, 1, 999);
-
-            testButton = AddButton(printer, "测试连接", 16, 92, 110, 30, false);
-            testButton.Click += delegate { TestConnection(); };
-
-            Label proto = new Label();
-            proto.AutoSize = true;
-            proto.Left = 134;
-            proto.Top = 99;
-            proto.Text = "TCP 9100 · ZPL 点阵";
-            proto.Font = new Font(LabelRenderer.UiFontFamily, 8f, FontStyle.Regular, GraphicsUnit.Point);
-            proto.ForeColor = LightMuted;
-            printer.Controls.Add(proto);
-
             Panel action = new Panel();
             action.Dock = DockStyle.Fill;
             action.Margin = Padding.Empty;
@@ -225,14 +189,14 @@ namespace ZplLabelLite
                     e.Graphics.DrawLine(pen, 0, 0, action.Width, 0);
                 }
             };
-            right.Controls.Add(action, 0, 3);
+            right.Controls.Add(action, 0, 2);
 
-            printButton = AddButton(action, "打印标签", 16, 10, 348, 44, true);
+            printButton = AddButton(action, "打印标签", 16, 12, 348, 44, true);
             printButton.Click += delegate { PrintLabel(); };
 
             statusLabel = new Label();
             statusLabel.Left = 16;
-            statusLabel.Top = 61;
+            statusLabel.Top = 64;
             statusLabel.Width = 348;
             statusLabel.Height = 38;
             statusLabel.Font = new Font(LabelRenderer.UiFontFamily, 8.5f, FontStyle.Regular, GraphicsUnit.Point);
@@ -240,15 +204,6 @@ namespace ZplLabelLite
             statusLabel.Text = "就绪";
             action.Controls.Add(statusLabel);
 
-            Label meta = new Label();
-            meta.Left = 16;
-            meta.Top = 105;
-            meta.Width = 348;
-            meta.Height = 16;
-            meta.Font = new Font(LabelRenderer.UiFontFamily, 8f, FontStyle.Regular, GraphicsUnit.Point);
-            meta.ForeColor = LightMuted;
-            meta.Text = "45 × 30 mm · 300 dpi · 531 × 354 点";
-            action.Controls.Add(meta);
         }
 
         private void AddTextItem()
@@ -579,42 +534,6 @@ namespace ZplLabelLite
             return textBox;
         }
 
-        private NumericUpDown AddNumeric(Control parent, int x, int y, int width, int min, int max)
-        {
-            Panel box = new Panel();
-            box.Left = x;
-            box.Top = y;
-            box.Width = width;
-            box.Height = 34;
-            box.BackColor = Color.White;
-
-            NumericUpDown numeric = new NumericUpDown();
-            numeric.BorderStyle = BorderStyle.None;
-            numeric.Font = new Font(LabelRenderer.UiFontFamily, 10.5f, FontStyle.Regular, GraphicsUnit.Point);
-            numeric.Minimum = min;
-            numeric.Maximum = max;
-            numeric.Value = 1;
-            numeric.Left = 6;
-            numeric.Top = 7;
-            numeric.Width = width - 12;
-            box.Controls.Add(numeric);
-
-            box.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                Panel panel = (Panel)sender;
-                Color color = numeric.Focused ? Accent : BorderColor;
-                using (Pen pen = new Pen(color))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, panel.Width - 1, panel.Height - 1);
-                }
-            };
-            numeric.GotFocus += delegate { box.Invalidate(); };
-            numeric.LostFocus += delegate { box.Invalidate(); };
-
-            parent.Controls.Add(box);
-            return numeric;
-        }
-
         private Button AddButton(
             Control parent,
             string text,
@@ -736,23 +655,6 @@ namespace ZplLabelLite
             statusLabel.ForeColor = color;
         }
 
-        private bool ValidateTarget(out string host, out int port)
-        {
-            host = ipBox.Text.Trim();
-            port = 0;
-            if (host.Length == 0)
-            {
-                SetStatus("请填写打印机 IP 地址", ErrorColor);
-                return false;
-            }
-            if (!int.TryParse(portBox.Text.Trim(), out port) || port < 1 || port > 65535)
-            {
-                SetStatus("端口必须是 1 - 65535 之间的数字", ErrorColor);
-                return false;
-            }
-            return true;
-        }
-
         private void PrintLabel()
         {
             if (busy || current == null || !string.IsNullOrEmpty(current.Error))
@@ -760,20 +662,13 @@ namespace ZplLabelLite
                 return;
             }
 
-            string host;
-            int port;
-            if (!ValidateTarget(out host, out port))
-            {
-                return;
-            }
-
-            int copies = (int)copiesBox.Value;
-            string zpl = LabelRenderer.BuildZpl(current, copies);
+            string host = PrinterHost;
+            int port = PrinterPort;
+            string zpl = LabelRenderer.BuildZpl(current, PrintCopies);
             int bytes = Encoding.ASCII.GetByteCount(zpl);
 
             busy = true;
             printButton.Enabled = false;
-            testButton.Enabled = false;
             SetStatus("正在发送 " + bytes.ToString("N0") + " 字节到 " + host + ":" + port + " …", Accent);
 
             ThreadPool.QueueUserWorkItem(delegate
@@ -789,45 +684,6 @@ namespace ZplLabelLite
                 catch (Exception ex)
                 {
                     message = "打印失败：" + ex.Message;
-                }
-                DelayedUi(delegate { FinishJob(ok, message); });
-            });
-        }
-
-        private void TestConnection()
-        {
-            if (busy)
-            {
-                return;
-            }
-
-            string host;
-            int port;
-            if (!ValidateTarget(out host, out port))
-            {
-                return;
-            }
-
-            busy = true;
-            testButton.Enabled = false;
-            printButton.Enabled = false;
-            SetStatus("正在连接 " + host + ":" + port + " …", Accent);
-
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                bool ok = false;
-                string message;
-                DateTime start = DateTime.Now;
-                try
-                {
-                    SendTcp(host, port, null);
-                    int elapsed = (int)(DateTime.Now - start).TotalMilliseconds;
-                    ok = true;
-                    message = "连接成功 · " + host + ":" + port + "（" + elapsed + " ms）";
-                }
-                catch (Exception ex)
-                {
-                    message = "连接失败：" + ex.Message;
                 }
                 DelayedUi(delegate { FinishJob(ok, message); });
             });
@@ -874,7 +730,6 @@ namespace ZplLabelLite
                 return;
             }
             busy = false;
-            testButton.Enabled = true;
             printButton.Enabled = current != null && string.IsNullOrEmpty(current.Error);
             SetStatus(message, ok ? SuccessColor : ErrorColor);
         }
@@ -896,10 +751,6 @@ namespace ZplLabelLite
 
         private void LoadSettings()
         {
-            ipBox.Text = "10.85.21.231";
-            portBox.Text = "9100";
-            copiesBox.Value = 1;
-
             try
             {
                 if (!File.Exists(settingsPath))
@@ -917,22 +768,6 @@ namespace ZplLabelLite
                         continue;
                     }
                     values[lines[i].Substring(0, index)] = lines[i].Substring(index + 1);
-                }
-
-                ipBox.Text = ReadValue(values, "host", ipBox.Text);
-
-                string port = ReadValue(values, "port", portBox.Text);
-                int parsedPort;
-                if (int.TryParse(port, out parsedPort) && parsedPort >= 1 && parsedPort <= 65535)
-                {
-                    portBox.Text = parsedPort.ToString();
-                }
-
-                string copies = ReadValue(values, "copies", "1");
-                int parsedCopies;
-                if (int.TryParse(copies, out parsedCopies) && parsedCopies >= 1 && parsedCopies <= 999)
-                {
-                    copiesBox.Value = parsedCopies;
                 }
 
                 bool loaded = false;
@@ -1060,9 +895,6 @@ namespace ZplLabelLite
 
                 string[] lines = new string[]
                 {
-                    "host=" + ipBox.Text.Trim(),
-                    "port=" + portBox.Text.Trim(),
-                    "copies=" + ((int)copiesBox.Value).ToString(),
                     "items=" + encoded
                 };
                 File.WriteAllLines(settingsPath, lines, new UTF8Encoding(false));
@@ -1163,7 +995,7 @@ namespace ZplLabelLite
                     g.DrawRectangle(border, x - 1, y - 1, width + 1, height + 1);
                 }
 
-                g.DrawString("531 × 354 点 · ZPL 1bit", smallFont, mutedBrush, 26f, Height - 28f);
+                g.DrawString("531 × 354 点 · 10.85.21.231:9100", smallFont, mutedBrush, 26f, Height - 28f);
             }
         }
 
