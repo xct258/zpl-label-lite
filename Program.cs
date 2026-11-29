@@ -9,8 +9,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("45×30mm / 300dpi ZPL 标签打印工具（精简版）")]
 [assembly: AssemblyProduct("ZPL Label Lite")]
 [assembly: AssemblyCompany("ZPL Label Lite")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace ZplLabelLite
 {
@@ -24,12 +24,16 @@ namespace ZplLabelLite
             {
                 string pngPath = args[1];
                 string barcode = args.Length >= 3 ? args[2] : "WM300-2026-0001";
+
                 LabelContent content = new LabelContent();
-                content.Title = "产品标签";
-                content.Line1 = "名称：无线鼠标";
-                content.Line2 = "型号：WM-300";
-                content.Line3 = "规格：2.4GHz 无线";
-                content.Barcode = barcode;
+                content.Items.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Large, "产品标签"));
+                content.Items.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "名称：无线鼠标"));
+                content.Items.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "型号：WM-300"));
+                content.Items.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "规格：2.4GHz 无线"));
+                if (!string.IsNullOrEmpty(barcode))
+                {
+                    content.Items.Add(new LabelItem(LabelItemKind.Barcode, LabelTextStyle.Normal, barcode));
+                }
 
                 LabelResult result = LabelRenderer.Render(content);
                 result.Preview.Save(pngPath, ImageFormat.Png);
