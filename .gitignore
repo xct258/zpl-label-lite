@@ -1,1 +1,3 @@
-dist/ZplLabelLite.exe
+dist/
+*.exe
+*.zip

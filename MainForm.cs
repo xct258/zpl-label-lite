@@ -2,89 +2,97 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
-using System.IO;
 using System.Net.Sockets;
 using System.Text;
-using System.Threading;
 using System.Windows.Forms;
 
 namespace ZplLabelLite
 {
     internal sealed class MainForm : Form
     {
-        private static readonly Color Accent = Color.FromArgb(37, 99, 235);
-        private static readonly Color AccentDark = Color.FromArgb(29, 78, 216);
-        private static readonly Color AccentSoft = Color.FromArgb(239, 244, 255);
-        private static readonly Color TextColor = Color.FromArgb(15, 23, 42);
-        private static readonly Color MutedColor = Color.FromArgb(100, 116, 139);
-        private static readonly Color LightMuted = Color.FromArgb(148, 163, 184);
-        private static readonly Color BorderColor = Color.FromArgb(203, 213, 225);
-        private static readonly Color SoftBorder = Color.FromArgb(226, 232, 240);
-        private static readonly Color CardColor = Color.FromArgb(251, 252, 254);
-        private static readonly Color PanelColor = Color.FromArgb(238, 241, 246);
-        private static readonly Color SuccessColor = Color.FromArgb(21, 128, 61);
-        private static readonly Color ErrorColor = Color.FromArgb(220, 38, 38);
-
-        private const string PrinterHost = "10.85.21.231";
-        private const int PrinterPort = 9100;
+        internal const string PrinterHost = "10.85.21.231";
+        internal const int PrinterPort = 9100;
         private const int PrintCopies = 1;
 
-        private readonly string settingsPath;
+        private const int RightPanelWidth = 404;
+        private const int CardWidth = 346;
+
+        private readonly List<TextBox> inputs = new List<TextBox>();
+        private readonly List<CardPanel> cards = new List<CardPanel>();
+        private readonly List<CardBinding> bindings = new List<CardBinding>();
+        private bool syncing;
+
         private List<LabelItem> items;
         private FlowLayoutPanel itemList;
-        private Label countLabel;
-        private Button printButton;
-        private Label statusLabel;
+        private PillLabel countChip;
+        private RoundedButton printButton;
+        private StatusView statusView;
         private PreviewControl preview;
+        private Panel emptyState;
+        private Control emptyIcon;
+        private Label emptyTitle;
+        private Label emptySubtitle;
+        private RoundedButton emptyAddText;
+        private RoundedButton emptyAddBarcode;
+        private RoundedButton emptyAddQr;
         private ToolTip tips;
         private LabelResult current;
         private bool busy;
+        private bool manualLayout;
+        private int activeIndex = -1;
+        private Timer previewTimer;
+
+        private sealed class CardBinding
+        {
+            public Stepper Size;
+            public Stepper BarHeight;
+            public Stepper Hrt;
+            public Stepper QrSize;
+            public RoundedButton Bold;
+            public SegmentControl Align;
+        }
 
         public MainForm()
         {
-            settingsPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "ZplLabelLite",
-                "settings.ini");
+            items = new List<LabelItem>();
 
-            items = CreateDefaultItems();
+            previewTimer = new System.Windows.Forms.Timer();
+            previewTimer.Interval = 90;
+            previewTimer.Tick += delegate
+            {
+                previewTimer.Stop();
+                RefreshPreviewNow();
+            };
+
             BuildUi();
-            LoadSettings();
             BuildRows();
-            RefreshPreview();
+            RefreshPreviewNow();
         }
 
-        private static List<LabelItem> CreateDefaultItems()
-        {
-            List<LabelItem> list = new List<LabelItem>();
-            list.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Large, "产品标签"));
-            list.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "名称：无线鼠标"));
-            list.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "型号：WM-300"));
-            list.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "规格：2.4GHz 无线"));
-            list.Add(new LabelItem(LabelItemKind.Barcode, LabelTextStyle.Normal, "WM300-2026-0001"));
-            return list;
-        }
+        #region 界面搭建
 
         private void BuildUi()
         {
             Text = "ZPL 标签打印 Lite";
-            Rectangle workArea = Screen.PrimaryScreen.WorkingArea;
-            int windowWidth = Math.Min(1060, workArea.Width - 60);
-            int windowHeight = Math.Min(620, workArea.Height - 80);
-            if (windowWidth < 960)
+            Rectangle work = Screen.PrimaryScreen.WorkingArea;
+            int windowWidth = Math.Min(1120, work.Width - 40);
+            int windowHeight = Math.Min(740, work.Height - 60);
+            if (windowWidth < 1000)
             {
-                windowWidth = Math.Min(960, workArea.Width);
+                windowWidth = Math.Min(1000, work.Width);
             }
-            if (windowHeight < 560)
+            if (windowHeight < 680)
             {
-                windowHeight = Math.Min(560, workArea.Height);
+                windowHeight = Math.Min(680, work.Height);
             }
+
             ClientSize = new Size(windowWidth, windowHeight);
-            MinimumSize = new Size(Math.Min(960, workArea.Width), Math.Min(560, workArea.Height));
+            MinimumSize = new Size(
+                Math.Min(1000, windowWidth + 16),
+                Math.Min(700, windowHeight + 39));
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = PanelColor;
-            Font = new Font(LabelRenderer.UiFontFamily, 9f, FontStyle.Regular, GraphicsUnit.Point);
+            BackColor = Theme.ListBg;
+            Font = Theme.Ui9;
             AutoScaleMode = AutoScaleMode.None;
             DoubleBuffered = true;
 
@@ -98,23 +106,56 @@ namespace ZplLabelLite
             }
 
             tips = new ToolTip();
-            tips.AutoPopDelay = 4000;
+            tips.AutoPopDelay = 5000;
+            tips.ShowAlways = true;
 
             TableLayoutPanel root = new TableLayoutPanel();
             root.Dock = DockStyle.Fill;
             root.ColumnCount = 2;
             root.RowCount = 1;
-            root.Margin = Padding.Empty;
             root.Padding = Padding.Empty;
+            root.Margin = Padding.Empty;
+            root.BackColor = Theme.ListBg;
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 380f));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, RightPanelWidth));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             Controls.Add(root);
 
             preview = new PreviewControl();
             preview.Dock = DockStyle.Fill;
             preview.Margin = Padding.Empty;
+            preview.Items = items;
+            preview.SelectionChanged = delegate(int index)
+            {
+                SetActiveIndex(index);
+                ScrollCardIntoView(index);
+                if (!IsHandleCreated)
+                {
+                    return;
+                }
+            };
+            preview.ItemChanged = delegate
+            {
+                manualLayout = true;
+                SyncActive();
+                RefreshPreviewNow();
+            };
+            preview.ItemActivated = delegate(int index)
+            {
+                SetActiveIndex(index);
+                FocusInput(index);
+            };
+            preview.ArrangeRequested = delegate
+            {
+                manualLayout = false;
+                RefreshPreviewNow();
+            };
+            preview.DeleteRequested = delegate(int index)
+            {
+                DeleteItem(index);
+            };
             root.Controls.Add(preview, 0, 0);
+            tips.SetToolTip(preview, "拖动可移动；拖动右下角缩放；滚轮可调大小；右键可自动排列");
 
             TableLayoutPanel right = new TableLayoutPanel();
             right.Dock = DockStyle.Fill;
@@ -124,383 +165,689 @@ namespace ZplLabelLite
             right.ColumnCount = 1;
             right.RowCount = 3;
             right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 54f));
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 68f));
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 120f));
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 132f));
             root.Controls.Add(right, 1, 0);
 
+            BuildHeader(right);
+
+            Panel listHost = new Panel();
+            listHost.Dock = DockStyle.Fill;
+            listHost.Margin = Padding.Empty;
+            listHost.BackColor = Theme.ListBg;
+            right.Controls.Add(listHost, 0, 1);
+
+            itemList = new FlowLayoutPanel();
+            itemList.Dock = DockStyle.Fill;
+            itemList.Margin = Padding.Empty;
+            itemList.BackColor = Theme.ListBg;
+            itemList.FlowDirection = FlowDirection.TopDown;
+            itemList.WrapContents = false;
+            itemList.AutoScroll = true;
+            itemList.Padding = new Padding(20, 12, 20, 12);
+            itemList.HorizontalScroll.Enabled = false;
+            itemList.HorizontalScroll.Visible = false;
+            listHost.Controls.Add(itemList);
+
+            emptyState = BuildEmptyState();
+            emptyState.Dock = DockStyle.Fill;
+            emptyState.Margin = Padding.Empty;
+            emptyState.Visible = false;
+            listHost.Controls.Add(emptyState);
+            emptyState.BringToFront();
+            emptyState.Resize += delegate { LayoutEmptyState(); };
+
+            BuildFooter(right);
+        }
+
+        private void BuildHeader(Control parent)
+        {
             Panel header = new Panel();
             header.Dock = DockStyle.Fill;
             header.Margin = Padding.Empty;
             header.BackColor = Color.White;
             header.Paint += delegate(object sender, PaintEventArgs e)
             {
-                using (Pen pen = new Pen(SoftBorder))
+                using (Pen pen = new Pen(Theme.SoftBorder))
                 {
                     e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
                 }
             };
-            right.Controls.Add(header, 0, 0);
+            parent.Controls.Add(header);
 
             Label section = new Label();
             section.AutoSize = true;
-            section.Left = 16;
-            section.Top = 14;
+            section.Left = 22;
+            section.Top = 21;
             section.Text = "标签内容";
-            section.Font = new Font(LabelRenderer.UiFontFamily, 10.5f, FontStyle.Bold, GraphicsUnit.Point);
-            section.ForeColor = TextColor;
+            section.Font = Theme.Bold115;
+            section.ForeColor = Theme.Text;
+            section.BackColor = Color.White;
             header.Controls.Add(section);
 
-            countLabel = new Label();
-            countLabel.AutoSize = true;
-            countLabel.Left = 84;
-            countLabel.Top = 18;
-            countLabel.Text = "0 项";
-            countLabel.Font = new Font(LabelRenderer.UiFontFamily, 8.5f, FontStyle.Regular, GraphicsUnit.Point);
-            countLabel.ForeColor = LightMuted;
-            header.Controls.Add(countLabel);
+            countChip = new PillLabel();
+            countChip.Left = 100;
+            countChip.Top = 23;
+            countChip.Height = 22;
+            countChip.Text = "0 项";
+            countChip.SurfaceColor = Color.White;
+            countChip.FillColor = Theme.ThumbBg;
+            countChip.TextColor = Theme.Muted;
+            countChip.Font = Theme.Ui8;
+            countChip.Fit();
+            header.Controls.Add(countChip);
 
-            Button addText = MakeHeaderButton(header, "+ 文字", 232, 12, 64, 28);
+            RoundedButton addText = MakeHeaderButton(header, "+ 文字", 172, 19);
             addText.Click += delegate { AddTextItem(); };
-            tips.SetToolTip(addText, "添加一行文字");
+            tips.SetToolTip(addText, "添加一行文字（Ctrl+T）");
 
-            Button addBarcode = MakeHeaderButton(header, "+ 条码", 302, 12, 64, 28);
+            RoundedButton addBarcode = MakeHeaderButton(header, "+ 条码", 244, 19);
             addBarcode.Click += delegate { AddBarcodeItem(); };
-            tips.SetToolTip(addBarcode, "添加一个 Code 128 条码");
+            tips.SetToolTip(addBarcode, "添加一个 Code 128 条码（Ctrl+Shift+B）");
 
-            itemList = new FlowLayoutPanel();
-            itemList.Dock = DockStyle.Fill;
-            itemList.Margin = Padding.Empty;
-            itemList.BackColor = Color.White;
-            itemList.FlowDirection = FlowDirection.TopDown;
-            itemList.WrapContents = false;
-            itemList.AutoScroll = true;
-            itemList.Padding = new Padding(14, 4, 14, 4);
-            right.Controls.Add(itemList, 0, 1);
+            RoundedButton addQr = MakeHeaderButton(header, "+ 二维码", 316, 19);
+            addQr.Click += delegate { AddQrItem(); };
+            tips.SetToolTip(addQr, "添加一个二维码（Ctrl+Shift+Q）");
+        }
 
+        private void BuildFooter(Control parent)
+        {
             Panel action = new Panel();
             action.Dock = DockStyle.Fill;
             action.Margin = Padding.Empty;
             action.BackColor = Color.White;
             action.Paint += delegate(object sender, PaintEventArgs e)
             {
-                using (Pen pen = new Pen(SoftBorder))
+                using (Pen pen = new Pen(Theme.SoftBorder))
                 {
                     e.Graphics.DrawLine(pen, 0, 0, action.Width, 0);
                 }
             };
-            right.Controls.Add(action, 0, 2);
+            parent.Controls.Add(action);
 
-            printButton = AddButton(action, "打印标签", 16, 12, 348, 44, true);
+            printButton = new RoundedButton();
+            printButton.Text = "打印标签";
+            printButton.Left = 20;
+            printButton.Top = 16;
+            printButton.Width = RightPanelWidth - 40;
+            printButton.Height = 48;
+            printButton.SurfaceColor = Color.White;
+            printButton.MakePrimary();
+            printButton.Radius = 10f;
+            printButton.Font = Theme.Bold115;
             printButton.Click += delegate { PrintLabel(); };
+            action.Controls.Add(printButton);
+            tips.SetToolTip(printButton, "发送到 " + PrinterHost + ":" + PrinterPort + "（Ctrl+P）");
 
-            statusLabel = new Label();
-            statusLabel.Left = 16;
-            statusLabel.Top = 64;
-            statusLabel.Width = 348;
-            statusLabel.Height = 38;
-            statusLabel.Font = new Font(LabelRenderer.UiFontFamily, 8.5f, FontStyle.Regular, GraphicsUnit.Point);
-            statusLabel.ForeColor = MutedColor;
-            statusLabel.Text = "就绪";
-            action.Controls.Add(statusLabel);
+            statusView = new StatusView();
+            statusView.Left = 20;
+            statusView.Top = 76;
+            statusView.Width = RightPanelWidth - 40;
+            statusView.Height = 20;
+            statusView.BackColor = Color.White;
+            statusView.Text = "正在准备…";
+            statusView.ForeColor = Theme.Muted;
+            statusView.DotColor = Theme.LightMuted;
+            action.Controls.Add(statusView);
 
+            Label meta = new Label();
+            meta.Left = 20;
+            meta.Top = 101;
+            meta.Width = RightPanelWidth - 40;
+            meta.Height = 18;
+            meta.Text = PrinterHost + ":" + PrinterPort + "  ·  每次 1 张  ·  Ctrl+P 打印";
+            meta.Font = Theme.Ui75;
+            meta.ForeColor = Theme.LightMuted;
+            meta.BackColor = Color.White;
+            action.Controls.Add(meta);
         }
 
-        private void AddTextItem()
+        private RoundedButton MakeHeaderButton(Control parent, string text, int x, int y)
         {
-            // 默认插到第一条码之前，保持“文字在上、条码在下”的常见布局
-            int index = items.Count;
-            for (int i = 0; i < items.Count; i++)
-            {
-                if (items[i].Kind == LabelItemKind.Barcode)
-                {
-                    index = i;
-                    break;
-                }
-            }
-            items.Insert(index, new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "新文字"));
-            BuildRows(index);
-            RefreshPreview();
+            RoundedButton button = new RoundedButton();
+            button.Text = text;
+            button.Left = x;
+            button.Top = y;
+            button.Width = 68;
+            button.Height = 30;
+            button.SurfaceColor = Color.White;
+            button.NormalBack = Color.White;
+            button.HoverBack = Theme.AccentSoft;
+            button.PressedBack = Theme.AccentSoft2;
+            button.NormalFore = Theme.Accent;
+            button.HoverFore = Theme.AccentDark;
+            button.BorderColor = Color.FromArgb(216, 226, 240);
+            button.Font = Theme.Ui9;
+            button.Radius = 8f;
+            button.ShowFocusCue = false;
+            parent.Controls.Add(button);
+            return button;
         }
 
-        private void AddBarcodeItem()
+        private RoundedButton MakeMiniButton(Control parent, string text, int left)
         {
-            items.Add(new LabelItem(LabelItemKind.Barcode, LabelTextStyle.Normal, "123456789012"));
-            BuildRows(items.Count - 1);
-            RefreshPreview();
+            RoundedButton button = new RoundedButton();
+            button.Text = text;
+            button.Left = left;
+            button.Top = 9;
+            button.Width = 24;
+            button.Height = 24;
+            button.SurfaceColor = Color.White;
+            button.NormalBack = Color.White;
+            button.HoverBack = Color.FromArgb(238, 244, 252);
+            button.PressedBack = Color.FromArgb(228, 237, 250);
+            button.NormalFore = Color.FromArgb(100, 116, 139);
+            button.HoverFore = Theme.SubtleText;
+            button.ShowBorder = false;
+            button.Radius = 6f;
+            button.Font = Theme.Ui10;
+            button.TabStop = false;
+            button.ShowFocusCue = false;
+            parent.Controls.Add(button);
+            return button;
+        }
+
+        #endregion
+
+        #region 列表与卡片
+
+        private void UpdateCount()
+        {
+            countChip.Text = items.Count + " 项";
+            countChip.Fit();
         }
 
         private void BuildRows(int focusIndex = -1)
         {
-            while (itemList.Controls.Count > 0)
+            Point scroll = itemList.AutoScrollPosition;
+
+            itemList.SuspendLayout();
+            for (int i = itemList.Controls.Count - 1; i >= 0; i--)
             {
-                Control old = itemList.Controls[0];
-                itemList.Controls.RemoveAt(0);
+                Control old = itemList.Controls[i];
+                itemList.Controls.RemoveAt(i);
                 old.Dispose();
             }
+            inputs.Clear();
+            cards.Clear();
+            bindings.Clear();
+            if (preview != null)
+            {
+                preview.Items = items;
+            }
+            UpdateCount();
 
-            countLabel.Text = items.Count + " 项";
             if (items.Count == 0)
             {
-                Label empty = new Label();
-                empty.Width = 324;
-                empty.Height = 86;
-                empty.Margin = new Padding(0, 0, 0, 8);
-                empty.Text = "还没有内容\r\n点击右上角「+ 文字」或「+ 条码」添加";
-                empty.TextAlign = ContentAlignment.MiddleCenter;
-                empty.Font = new Font(LabelRenderer.UiFontFamily, 9f, FontStyle.Regular, GraphicsUnit.Point);
-                empty.ForeColor = LightMuted;
-                itemList.Controls.Add(empty);
+                activeIndex = -1;
+                manualLayout = false;
+                if (preview != null)
+                {
+                    preview.ActiveIndex = -1;
+                    preview.Invalidate();
+                }
+                if (emptyState != null)
+                {
+                    LayoutEmptyState();
+                    emptyState.Visible = true;
+                    emptyState.BringToFront();
+                }
+                itemList.ResumeLayout();
                 return;
             }
 
-            TextBox focusBox = null;
-            Panel focusCard = null;
+            if (emptyState != null)
+            {
+                emptyState.Visible = false;
+            }
+
             for (int i = 0; i < items.Count; i++)
             {
                 TextBox input;
-                Panel card = BuildItemCard(items[i], i, out input);
+                CardPanel card = BuildItemCard(items[i], i, out input);
+                inputs.Add(input);
+                cards.Add(card);
                 itemList.Controls.Add(card);
-                if (i == focusIndex)
-                {
-                    focusBox = input;
-                    focusCard = card;
-                }
             }
+            itemList.ResumeLayout();
 
-            itemList.PerformLayout();
-            if (focusBox != null && focusCard != null)
+            if (focusIndex >= 0 && focusIndex < inputs.Count)
             {
-                itemList.ScrollControlIntoView(focusCard);
+                activeIndex = focusIndex;
+                SetActiveIndex(focusIndex);
+                itemList.ScrollControlIntoView(cards[focusIndex]);
+
+                TextBox box = inputs[focusIndex];
                 if (IsHandleCreated)
                 {
-                    BeginInvoke(new Action(delegate
-                    {
-                        if (!focusBox.IsDisposed)
-                        {
-                            focusBox.Focus();
-                            focusBox.SelectAll();
-                        }
-                    }));
+                    BeginInvoke(new Action(delegate { FocusBox(box, true); }));
+                }
+                else
+                {
+                    FocusBox(box, true);
+                }
+            }
+            else
+            {
+                if (scroll.Y != 0 || scroll.X != 0)
+                {
+                    itemList.AutoScrollPosition = new Point(Math.Abs(scroll.X), Math.Abs(scroll.Y));
+                }
+                if (activeIndex >= 0 && activeIndex < cards.Count)
+                {
+                    SetActiveIndex(activeIndex);
                 }
             }
         }
 
-        private Panel BuildItemCard(LabelItem item, int index, out TextBox input)
+        private CardPanel BuildItemCard(LabelItem item, int index, out TextBox input)
         {
-            Panel card = new Panel();
-            card.Width = 324;
-            card.Height = 66;
-            card.BackColor = CardColor;
-            card.Margin = new Padding(0, 0, 0, 5);
-            card.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(SoftBorder))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-                }
-            };
+            bool isBarcode = item.Kind == LabelItemKind.Barcode;
+            bool isQr = item.Kind == LabelItemKind.Qr;
+            CardBinding binding = new CardBinding();
 
-            Label type = new Label();
-            type.AutoSize = true;
-            type.Left = 10;
-            type.Top = 4;
-            type.Text = item.Kind == LabelItemKind.Barcode ? "条形码" : "文字";
-            type.Font = new Font(LabelRenderer.UiFontFamily, 8.5f, FontStyle.Bold, GraphicsUnit.Point);
-            type.ForeColor = Color.FromArgb(71, 85, 105);
-            card.Controls.Add(type);
+            CardPanel card = new CardPanel();
+            card.Width = CardWidth;
+            card.Height = 86;
+            card.Margin = new Padding(0, 0, 0, 10);
+            card.SurfaceColor = Theme.ListBg;
 
-            if (item.Kind == LabelItemKind.Text)
+            PillLabel badge = new PillLabel();
+            badge.Text = isQr ? "二维码" : isBarcode ? "条码" : "文字";
+            badge.Left = 12;
+            badge.Top = 12;
+            badge.Width = isQr ? 52 : 40;
+            badge.Height = 20;
+            badge.SurfaceColor = Color.White;
+            badge.Font = Theme.Ui8;
+            if (isQr)
             {
-                ComboBox style = new ComboBox();
-                style.Left = 56;
-                style.Top = 2;
-                style.Width = 78;
-                style.DropDownStyle = ComboBoxStyle.DropDownList;
-                style.FlatStyle = FlatStyle.Flat;
-                style.Font = new Font(LabelRenderer.UiFontFamily, 8.5f, FontStyle.Regular, GraphicsUnit.Point);
-                style.Items.AddRange(new object[] { "标题", "正文", "小字" });
-                style.SelectedIndex = (int)item.Style;
-                style.SelectedIndexChanged += delegate
-                {
-                    item.Style = (LabelTextStyle)style.SelectedIndex;
-                    RefreshPreview();
-                };
-                tips.SetToolTip(style, "文字大小");
-                card.Controls.Add(style);
+                badge.FillColor = Color.FromArgb(226, 247, 242);
+                badge.TextColor = Color.FromArgb(15, 118, 110);
+            }
+            else if (isBarcode)
+            {
+                badge.FillColor = Color.FromArgb(255, 244, 229);
+                badge.TextColor = Color.FromArgb(180, 83, 9);
             }
             else
             {
-                Label kind = new Label();
-                kind.AutoSize = true;
-                kind.Left = 56;
-                kind.Top = 7;
-                kind.Text = "Code 128";
-                kind.Font = new Font(LabelRenderer.UiFontFamily, 8f, FontStyle.Regular, GraphicsUnit.Point);
-                kind.ForeColor = LightMuted;
-                card.Controls.Add(kind);
+                badge.FillColor = Color.FromArgb(238, 242, 247);
+                badge.TextColor = Color.FromArgb(71, 85, 105);
+            }
+            card.Controls.Add(badge);
+
+            if (isQr)
+            {
+                Stepper qrSize = MakeStepper(
+                    card, 70, 9, 100, "大小", "", item.QrSize,
+                    LabelRenderer.QrSizeMin, LabelRenderer.QrSizeMax, 10, 0);
+                qrSize.ValueChanged += delegate
+                {
+                    SetActiveIndex(index);
+                    item.QrSize = (int)Math.Round(qrSize.Value);
+                    RefreshPreview();
+                };
+                tips.SetToolTip(qrSize, "二维码大小，单位点（Ctrl+Shift+↑ / Ctrl+Shift+↓）");
+                binding.QrSize = qrSize;
+            }
+            else if (isBarcode)
+            {
+                Stepper barHeight = MakeStepper(
+                    card, 58, 9, 90, "高", "", item.BarcodeHeight,
+                    LabelRenderer.BarcodeHeightMin, LabelRenderer.BarcodeHeightMax, 4, 0);
+                barHeight.ValueChanged += delegate
+                {
+                    SetActiveIndex(index);
+                    item.BarcodeHeight = (int)Math.Round(barHeight.Value);
+                    RefreshPreview();
+                };
+                tips.SetToolTip(barHeight, "条码高度，单位点（Ctrl+↑ / Ctrl+↓）");
+                binding.BarHeight = barHeight;
+
+                Stepper hrt = MakeStepper(
+                    card, 152, 9, 92, "字", "pt", item.BarcodeTextSize,
+                    LabelRenderer.BarcodeTextMin, LabelRenderer.BarcodeTextMax, 0.5, 1);
+                hrt.ValueChanged += delegate
+                {
+                    SetActiveIndex(index);
+                    item.BarcodeTextSize = (float)hrt.Value;
+                    RefreshPreview();
+                };
+                tips.SetToolTip(hrt, "条码下方字符大小（Ctrl+Shift+↑ / Ctrl+Shift+↓）");
+                binding.Hrt = hrt;
+            }
+            else
+            {
+                Stepper size = MakeStepper(
+                    card, 54, 9, 96, "字号", "pt", item.FontSize,
+                    LabelRenderer.TextSizeMin, LabelRenderer.TextSizeMax, 0.5, 1);
+                size.ValueChanged += delegate
+                {
+                    SetActiveIndex(index);
+                    item.FontSize = (float)size.Value;
+                    RefreshPreview();
+                };
+                tips.SetToolTip(size, "字号（Ctrl+减号 / Ctrl+加号）");
+                binding.Size = size;
+
+                RoundedButton bold = MakeMiniButton(card, "B", 154);
+                bold.Font = Theme.Bold9;
+                StyleBoldButton(bold, item.Bold);
+                bold.Click += delegate
+                {
+                    if (syncing)
+                    {
+                        return;
+                    }
+                    SetActiveIndex(index);
+                    item.Bold = !item.Bold;
+                    StyleBoldButton(bold, item.Bold);
+                    RefreshPreview();
+                };
+                tips.SetToolTip(bold, "加粗（Ctrl+B）");
+                binding.Bold = bold;
+
+                SegmentControl align = MakeAlignControl(card, 182, item.Align);
+                align.SelectedIndexChanged += delegate
+                {
+                    if (syncing)
+                    {
+                        return;
+                    }
+                    SetActiveIndex(index);
+                    item.Align = (LabelAlign)align.SelectedIndex;
+                    RefreshPreview();
+                };
+                tips.SetToolTip(align, "文字对齐（Ctrl+L / Ctrl+E / Ctrl+R）");
+                binding.Align = align;
             }
 
-            Button up = MakeMiniButton(card, "↑", 240, 2);
-            tips.SetToolTip(up, "上移");
-            up.Click += delegate
-            {
-                if (index <= 0)
-                {
-                    return;
-                }
-                LabelItem previous = items[index - 1];
-                items[index - 1] = items[index];
-                items[index] = previous;
-                BuildRows(index - 1);
-                RefreshPreview();
-            };
+            RoundedButton up = MakeMiniButton(card, "↑", CardWidth - 92);
+            tips.SetToolTip(up, "上移（输入框内 Alt+↑）");
+            up.Click += delegate { MoveItem(index, -1); };
 
-            Button down = MakeMiniButton(card, "↓", 266, 2);
-            tips.SetToolTip(down, "下移");
-            down.Click += delegate
-            {
-                if (index >= items.Count - 1)
-                {
-                    return;
-                }
-                LabelItem next = items[index + 1];
-                items[index + 1] = items[index];
-                items[index] = next;
-                BuildRows(index + 1);
-                RefreshPreview();
-            };
+            RoundedButton down = MakeMiniButton(card, "↓", CardWidth - 64);
+            tips.SetToolTip(down, "下移（输入框内 Alt+↓）");
+            down.Click += delegate { MoveItem(index, 1); };
 
-            Button remove = MakeMiniButton(card, "×", 292, 2);
-            tips.SetToolTip(remove, "删除");
-            remove.ForeColor = Color.FromArgb(148, 163, 184);
-            remove.Click += delegate
-            {
-                if (index < 0 || index >= items.Count)
-                {
-                    return;
-                }
-                items.RemoveAt(index);
-                int focus = index < items.Count ? index : items.Count - 1;
-                BuildRows(focus);
-                RefreshPreview();
-            };
+            RoundedButton remove = MakeMiniButton(card, "×", CardWidth - 36);
+            remove.HoverBack = Color.FromArgb(254, 236, 236);
+            remove.HoverFore = Theme.Error;
+            tips.SetToolTip(remove, "删除这一项");
+            remove.Click += delegate { DeleteItem(index); };
 
-            TextBox textBox = AddInput(card, 10, 28, 304, 32);
-            input = textBox;
-            if (item.Kind == LabelItemKind.Barcode)
+            TextBox textBox = AddInput(card, 12, 44, CardWidth - 24, 32);
+            textBox.Text = item.Text;
+            if (isBarcode)
             {
                 textBox.Font = new Font(
                     LabelRenderer.MonoFontFamily,
                     10.5f,
                     FontStyle.Regular,
                     GraphicsUnit.Point);
+                CenterSingleLine(textBox);
             }
-            textBox.Text = item.Text;
             textBox.TextChanged += delegate
             {
                 item.Text = textBox.Text;
                 RefreshPreview();
             };
+            textBox.GotFocus += delegate { SetActiveIndex(index); };
+            textBox.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter && !e.Control && !e.Shift && !e.Alt)
+                {
+                    e.SuppressKeyPress = true;
+                    if (index >= items.Count - 1)
+                    {
+                        AddTextItem();
+                    }
+                    else
+                    {
+                        FocusInput(index + 1);
+                    }
+                    return;
+                }
+                if (e.Alt && e.KeyCode == Keys.Up)
+                {
+                    e.SuppressKeyPress = true;
+                    MoveItem(index, -1);
+                    return;
+                }
+                if (e.Alt && e.KeyCode == Keys.Down)
+                {
+                    e.SuppressKeyPress = true;
+                    MoveItem(index, 1);
+                }
+            };
+
+            input = textBox;
+            bindings.Add(binding);
+
+            // 点击卡片空白处也能直接编辑
+            card.MouseDown += delegate { FocusBox(textBox, false); };
+            badge.MouseDown += delegate { FocusBox(textBox, false); };
+            card.Cursor = Cursors.IBeam;
 
             return card;
         }
 
-        private Button MakeHeaderButton(Control parent, string text, int x, int y, int width, int height)
+        private Stepper MakeStepper(
+            Control parent,
+            int left,
+            int top,
+            int width,
+            string label,
+            string suffix,
+            double value,
+            double min,
+            double max,
+            double step,
+            int decimals)
         {
-            Button button = new Button();
-            button.Text = text;
-            button.Left = x;
-            button.Top = y;
-            button.Width = width;
-            button.Height = height;
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 1;
-            button.FlatAppearance.BorderColor = SoftBorder;
-            button.BackColor = Color.White;
-            button.ForeColor = Accent;
-            button.Font = new Font(LabelRenderer.UiFontFamily, 9f, FontStyle.Regular, GraphicsUnit.Point);
-            button.Cursor = Cursors.Hand;
-            button.UseVisualStyleBackColor = false;
-            button.MouseEnter += delegate
-            {
-                if (button.Enabled)
-                {
-                    button.BackColor = AccentSoft;
-                }
-            };
-            button.MouseLeave += delegate
-            {
-                if (button.Enabled)
-                {
-                    button.BackColor = Color.White;
-                }
-            };
-            parent.Controls.Add(button);
-            return button;
+            Stepper stepper = new Stepper();
+            stepper.Left = left;
+            stepper.Top = top;
+            stepper.Width = width;
+            stepper.Height = 24;
+            stepper.SurfaceColor = Color.White;
+            stepper.LabelText = label;
+            stepper.Suffix = suffix;
+            stepper.Minimum = min;
+            stepper.Maximum = max;
+            stepper.Step = step;
+            stepper.Decimals = decimals;
+            stepper.SetValueSilent(value);
+            parent.Controls.Add(stepper);
+            return stepper;
         }
 
-        private Button MakeMiniButton(Control parent, string text, int x, int y)
+        private SegmentControl MakeAlignControl(Control parent, int left, LabelAlign current)
         {
-            Button button = new Button();
-            button.Text = text;
-            button.Left = x;
-            button.Top = y;
-            button.Width = 24;
-            button.Height = 24;
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 0;
-            button.BackColor = CardColor;
-            button.ForeColor = Color.FromArgb(100, 116, 139);
-            button.Font = new Font(LabelRenderer.UiFontFamily, 10f, FontStyle.Regular, GraphicsUnit.Point);
-            button.Cursor = Cursors.Hand;
-            button.TabStop = false;
-            button.UseVisualStyleBackColor = false;
-            button.MouseEnter += delegate
+            SegmentControl align = new SegmentControl();
+            align.Left = left;
+            align.Top = 9;
+            align.Width = 66;
+            align.Height = 24;
+            align.SurfaceColor = Color.White;
+            align.Items = new string[] { "左", "中", "右" };
+            align.SelectedIndex = (int)current;
+            parent.Controls.Add(align);
+            return align;
+        }
+
+        private static void StyleBoldButton(RoundedButton button, bool bold)
+        {
+            button.NormalBack = bold ? Theme.AccentSoft2 : Color.White;
+            button.HoverBack = bold ? Theme.AccentSoft : Color.FromArgb(238, 244, 252);
+            button.PressedBack = Theme.AccentSoft2;
+            button.NormalFore = bold ? Theme.AccentDark : Theme.SubtleText;
+            button.HoverFore = bold ? Theme.AccentDark : Theme.SubtleText;
+            button.Invalidate();
+        }
+
+        private Panel BuildEmptyState()
+        {
+            Panel panel = new Panel();
+            panel.BackColor = Theme.ListBg;
+
+            Panel icon = new Panel();
+            icon.BackColor = Theme.ListBg;
+            icon.Width = 64;
+            icon.Height = 64;
+            icon.Paint += delegate(object sender, PaintEventArgs e)
             {
-                if (button.Enabled)
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Theme.FillRound(g, new Rectangle(2, 2, 60, 60), 18f, Color.FromArgb(232, 240, 254));
+
+                Rectangle paper = new Rectangle(16, 19, 32, 26);
+                Theme.FillRound(g, paper, 4f, Color.White);
+                Theme.DrawRound(g, paper, 4f, Color.FromArgb(191, 209, 247), 1f);
+
+                using (SolidBrush brush = new SolidBrush(Color.FromArgb(96, 165, 250)))
                 {
-                    button.BackColor = Color.FromArgb(238, 242, 248);
+                    g.FillRectangle(brush, 21, 24, 12, 3);
+                    g.FillRectangle(brush, 21, 30, 22, 2);
+                    for (int i = 0; i < 8; i++)
+                    {
+                        g.FillRectangle(brush, 21 + i * 3, 35, (i % 2 == 0) ? 2 : 1, 7);
+                    }
                 }
             };
-            button.MouseLeave += delegate
+            panel.Controls.Add(icon);
+
+            Label title = new Label();
+            title.AutoSize = false;
+            title.Height = 26;
+            title.Text = "还没有内容";
+            title.TextAlign = ContentAlignment.MiddleCenter;
+            title.Font = Theme.Bold115;
+            title.ForeColor = Theme.Text;
+            title.BackColor = Theme.ListBg;
+            panel.Controls.Add(title);
+
+            Label subtitle = new Label();
+            subtitle.AutoSize = false;
+            subtitle.Height = 20;
+            subtitle.Text = "添加文字、条码或二维码，左侧预览会立即更新";
+            subtitle.TextAlign = ContentAlignment.MiddleCenter;
+            subtitle.Font = Theme.Ui85;
+            subtitle.ForeColor = Theme.LightMuted;
+            subtitle.BackColor = Theme.ListBg;
+            panel.Controls.Add(subtitle);
+
+            RoundedButton addText = new RoundedButton();
+            addText.Text = "+ 添加文字";
+            addText.Width = 96;
+            addText.Height = 36;
+            addText.SurfaceColor = Theme.ListBg;
+            addText.MakePrimary();
+            addText.Font = Theme.Ui9;
+            addText.Radius = 8f;
+            addText.Click += delegate { AddTextItem(); };
+            panel.Controls.Add(addText);
+
+            RoundedButton addBarcode = new RoundedButton();
+            addBarcode.Text = "+ 添加条码";
+            addBarcode.Width = 96;
+            addBarcode.Height = 36;
+            addBarcode.SurfaceColor = Theme.ListBg;
+            addBarcode.NormalBack = Color.White;
+            addBarcode.HoverBack = Theme.AccentSoft;
+            addBarcode.PressedBack = Theme.AccentSoft2;
+            addBarcode.NormalFore = Theme.Accent;
+            addBarcode.HoverFore = Theme.AccentDark;
+            addBarcode.BorderColor = Color.FromArgb(216, 226, 240);
+            addBarcode.Font = Theme.Ui9;
+            addBarcode.Radius = 8f;
+            addBarcode.Click += delegate { AddBarcodeItem(); };
+            panel.Controls.Add(addBarcode);
+
+            RoundedButton addQr = new RoundedButton();
+            addQr.Text = "+ 添加二维码";
+            addQr.Width = 96;
+            addQr.Height = 36;
+            addQr.SurfaceColor = Theme.ListBg;
+            addQr.NormalBack = Color.White;
+            addQr.HoverBack = Theme.AccentSoft;
+            addQr.PressedBack = Theme.AccentSoft2;
+            addQr.NormalFore = Theme.Accent;
+            addQr.HoverFore = Theme.AccentDark;
+            addQr.BorderColor = Color.FromArgb(216, 226, 240);
+            addQr.Font = Theme.Ui9;
+            addQr.Radius = 8f;
+            addQr.Click += delegate { AddQrItem(); };
+            panel.Controls.Add(addQr);
+
+            emptyIcon = icon;
+            emptyTitle = title;
+            emptySubtitle = subtitle;
+            emptyAddText = addText;
+            emptyAddBarcode = addBarcode;
+            emptyAddQr = addQr;
+            return panel;
+        }
+
+        private void LayoutEmptyState()
+        {
+            if (emptyState == null || emptyIcon == null)
             {
-                if (button.Enabled)
-                {
-                    button.BackColor = CardColor;
-                }
-            };
-            parent.Controls.Add(button);
-            return button;
+                return;
+            }
+
+            int width = emptyState.ClientSize.Width;
+            int height = emptyState.ClientSize.Height;
+            if (width <= 0)
+            {
+                width = RightPanelWidth;
+            }
+            if (height <= 0)
+            {
+                height = 540;
+            }
+
+
+            const int iconSize = 64;
+            const int titleHeight = 26;
+            const int subtitleHeight = 20;
+            const int buttonWidth = 96;
+            const int buttonHeight = 36;
+            const int iconGap = 12;
+            const int subtitleGap = 6;
+            const int buttonGap = 20;
+
+            int total = iconSize + iconGap + titleHeight + subtitleGap + subtitleHeight + buttonGap + buttonHeight;
+            int top = (height - total) / 2;
+            if (top < 12)
+            {
+                top = 12;
+            }
+
+            emptyIcon.Left = (width - iconSize) / 2;
+            emptyIcon.Top = top;
+
+            emptyTitle.Left = 0;
+            emptyTitle.Top = top + iconSize + iconGap;
+            emptyTitle.Width = width;
+
+            emptySubtitle.Left = 0;
+            emptySubtitle.Top = emptyTitle.Top + titleHeight + subtitleGap;
+            emptySubtitle.Width = width;
+
+            int buttonsWidth = buttonWidth * 3 + 16;
+            int buttonsLeft = (width - buttonsWidth) / 2;
+            emptyAddText.Left = buttonsLeft;
+            emptyAddText.Top = emptySubtitle.Top + subtitleHeight + buttonGap;
+            emptyAddBarcode.Left = buttonsLeft + buttonWidth + 8;
+            emptyAddBarcode.Top = emptyAddText.Top;
+            emptyAddQr.Left = buttonsLeft + (buttonWidth + 8) * 2;
+            emptyAddQr.Top = emptyAddText.Top;
         }
 
-        private void AddSection(Control parent, string text, int x, int y)
-        {
-            Label label = new Label();
-            label.AutoSize = true;
-            label.Left = x;
-            label.Top = y;
-            label.Text = text;
-            label.Font = new Font(LabelRenderer.UiFontFamily, 10.5f, FontStyle.Bold, GraphicsUnit.Point);
-            label.ForeColor = TextColor;
-            label.BackColor = Color.White;
-            parent.Controls.Add(label);
-        }
-
-        private void AddFieldLabel(Control parent, string text, int x, int y)
-        {
-            Label label = new Label();
-            label.AutoSize = true;
-            label.Left = x;
-            label.Top = y;
-            label.Text = text;
-            label.Font = new Font(LabelRenderer.UiFontFamily, 8.5f, FontStyle.Regular, GraphicsUnit.Point);
-            label.ForeColor = MutedColor;
-            label.BackColor = Color.White;
-            parent.Controls.Add(label);
-        }
-
-        private TextBox AddInput(Control parent, int x, int y, int width, int height = 34)
+        private TextBox AddInput(Control parent, int x, int y, int width, int height)
         {
             Panel box = new Panel();
             box.Left = x;
@@ -511,21 +858,20 @@ namespace ZplLabelLite
 
             TextBox textBox = new TextBox();
             textBox.BorderStyle = BorderStyle.None;
-            textBox.Font = new Font(LabelRenderer.UiFontFamily, 10.5f, FontStyle.Regular, GraphicsUnit.Point);
+            textBox.Font = Theme.Input105;
             textBox.Left = 9;
-            textBox.Top = height >= 34 ? 7 : 6;
             textBox.Width = width - 18;
             textBox.BackColor = Color.White;
             box.Controls.Add(textBox);
+            CenterSingleLine(textBox);
 
             box.Paint += delegate(object sender, PaintEventArgs e)
             {
-                Panel panel = (Panel)sender;
-                Color color = textBox.Focused ? Accent : BorderColor;
-                using (Pen pen = new Pen(color))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, panel.Width - 1, panel.Height - 1);
-                }
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle rect = new Rectangle(0, 0, box.Width, box.Height);
+                Color color = textBox.Focused ? Theme.Accent : Theme.InputBorder;
+                Theme.DrawRound(g, new RectangleF(rect.X, rect.Y, rect.Width - 1f, rect.Height - 1f), 6f, color, 1f);
             };
             textBox.GotFocus += delegate { box.Invalidate(); };
             textBox.LostFocus += delegate { box.Invalidate(); };
@@ -534,79 +880,285 @@ namespace ZplLabelLite
             return textBox;
         }
 
-        private Button AddButton(
-            Control parent,
-            string text,
-            int x,
-            int y,
-            int width,
-            int height,
-            bool primary)
+        private void SetActiveIndex(int index)
         {
-            Button button = new Button();
-            button.Text = text;
-            button.Left = x;
-            button.Top = y;
-            button.Width = width;
-            button.Height = height;
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = primary ? 0 : 1;
-            button.FlatAppearance.BorderColor = BorderColor;
-            button.BackColor = primary ? Accent : Color.White;
-            button.ForeColor = primary ? Color.White : TextColor;
-            button.Font = new Font(
-                LabelRenderer.UiFontFamily,
-                primary ? 10.5f : 9f,
-                primary ? FontStyle.Bold : FontStyle.Regular,
-                GraphicsUnit.Point);
-            button.Cursor = Cursors.Hand;
-            button.UseVisualStyleBackColor = false;
-
-            if (primary)
+            activeIndex = index;
+            if (preview != null)
             {
-                button.MouseEnter += delegate
+                preview.ActiveIndex = index;
+                preview.Invalidate();
+            }
+            for (int i = 0; i < cards.Count; i++)
+            {
+                bool on = i == index;
+                if (cards[i].Active != on)
                 {
-                    if (button.Enabled)
-                    {
-                        button.BackColor = AccentDark;
-                    }
-                };
-                button.MouseLeave += delegate
-                {
-                    if (button.Enabled)
-                    {
-                        button.BackColor = Accent;
-                    }
-                };
-                button.EnabledChanged += delegate
-                {
-                    button.BackColor = button.Enabled ? Accent : Color.FromArgb(148, 163, 184);
-                };
+                    cards[i].Active = on;
+                    cards[i].Invalidate();
+                }
+            }
+        }
+
+        private void ScrollCardIntoView(int index)
+        {
+            if (index < 0 || index >= cards.Count)
+            {
+                return;
+            }
+            itemList.ScrollControlIntoView(cards[index]);
+        }
+
+        private void FocusInput(int index)
+        {
+            if (index < 0 || index >= inputs.Count)
+            {
+                return;
+            }
+            FocusBox(inputs[index], true);
+        }
+
+        private static void CenterSingleLine(TextBox box)
+        {
+            Control parent = box.Parent;
+            if (parent == null)
+            {
+                return;
+            }
+            int top = (parent.Height - box.PreferredHeight) / 2;
+            if (top < 2)
+            {
+                top = 2;
+            }
+            box.Top = top;
+        }
+
+        private static void FocusBox(TextBox box, bool selectAll)
+        {
+            if (box == null || box.IsDisposed)
+            {
+                return;
+            }
+            box.Focus();
+            if (selectAll)
+            {
+                box.SelectAll();
             }
             else
             {
-                button.MouseEnter += delegate
+                box.SelectionStart = box.TextLength;
+            }
+        }
+
+        #endregion
+
+        #region 操作
+
+        private int InsertIndex(LabelItemKind kind)
+        {
+            if (activeIndex >= 0 && activeIndex < items.Count)
+            {
+                return activeIndex + 1;
+            }
+            if (kind != LabelItemKind.Text)
+            {
+                return items.Count;
+            }
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].Kind != LabelItemKind.Text)
                 {
-                    if (button.Enabled)
-                    {
-                        button.BackColor = Color.FromArgb(248, 250, 252);
-                    }
-                };
-                button.MouseLeave += delegate
+                    return i;
+                }
+            }
+            return items.Count;
+        }
+
+        private void AddTextItem()
+        {
+            int index = InsertIndex(LabelItemKind.Text);
+            LabelItem item = new LabelItem(LabelItemKind.Text, "新文字");
+            LabelItem source = FindPreviousSameKind(index, LabelItemKind.Text);
+            if (source != null)
+            {
+                item.FontSize = source.FontSize;
+                item.Bold = source.Bold;
+                item.Align = source.Align;
+            }
+            items.Insert(index, item);
+            if (manualLayout)
+            {
+                PlaceNewItem(item);
+            }
+            BuildRows(index);
+            RefreshPreview();
+        }
+
+        private void AddBarcodeItem()
+        {
+            int index = InsertIndex(LabelItemKind.Barcode);
+            LabelItem item = new LabelItem(LabelItemKind.Barcode, "123456789012");
+            LabelItem source = FindPreviousSameKind(index, LabelItemKind.Barcode);
+            if (source != null)
+            {
+                item.BarcodeHeight = source.BarcodeHeight;
+                item.BarcodeTextSize = source.BarcodeTextSize;
+            }
+            items.Insert(index, item);
+            if (manualLayout)
+            {
+                PlaceNewItem(item);
+            }
+            BuildRows(index);
+            RefreshPreview();
+        }
+
+        private void AddQrItem()
+        {
+            int index = InsertIndex(LabelItemKind.Qr);
+            LabelItem item = new LabelItem(LabelItemKind.Qr, "1234567890");
+            LabelItem source = FindPreviousSameKind(index, LabelItemKind.Qr);
+            if (source != null)
+            {
+                item.QrSize = source.QrSize;
+            }
+            items.Insert(index, item);
+            if (manualLayout)
+            {
+                PlaceNewItem(item);
+            }
+            BuildRows(index);
+            RefreshPreview();
+        }
+
+        /// <summary>自由排版模式下把新项放到现有内容下方，不移动其他项。</summary>
+        private void PlaceNewItem(LabelItem item)
+        {
+            Rectangle bounds = LabelRenderer.GetItemBounds(item);
+            int bottom = LabelRenderer.TopY;
+            for (int i = 0; i < items.Count; i++)
+            {
+                LabelItem other = items[i];
+                if (other == null || other == item || string.IsNullOrEmpty((other.Text ?? "").Trim()))
                 {
-                    if (button.Enabled)
-                    {
-                        button.BackColor = Color.White;
-                    }
-                };
+                    continue;
+                }
+                Rectangle r = LabelRenderer.GetItemBounds(other);
+                if (r.Bottom > bottom)
+                {
+                    bottom = r.Bottom;
+                }
             }
 
-            parent.Controls.Add(button);
-            return button;
+            int y = bottom + 8;
+            int maxY = LabelRenderer.HeightDots - LabelRenderer.TopY - bounds.Height;
+            if (maxY < LabelRenderer.TopY)
+            {
+                maxY = LabelRenderer.TopY;
+            }
+            if (y > maxY)
+            {
+                y = maxY;
+            }
+            if (y < LabelRenderer.TopY)
+            {
+                y = LabelRenderer.TopY;
+            }
+            item.Y = y;
+
+            if (item.Kind == LabelItemKind.Qr)
+            {
+                item.X = LabelRenderer.MarginX + Math.Max(0, (LabelRenderer.ContentWidth - item.QrSize) / 2);
+            }
+            else if (item.Kind == LabelItemKind.Barcode)
+            {
+                item.X = LabelRenderer.MarginX;
+                item.BarcodeWidth = 0;
+            }
+            else
+            {
+                item.X = LabelRenderer.MarginX;
+                item.TextWidth = LabelRenderer.ContentWidth;
+            }
         }
+
+        /// <summary>优先取插入点上方最近一个同类型项；没有则取下方最近一个。</summary>
+        private LabelItem FindPreviousSameKind(int insertIndex, LabelItemKind kind)
+        {
+            for (int i = Math.Min(insertIndex - 1, items.Count - 1); i >= 0; i--)
+            {
+                if (items[i] != null && items[i].Kind == kind)
+                {
+                    return items[i];
+                }
+            }
+            for (int i = Math.Max(0, insertIndex); i < items.Count; i++)
+            {
+                if (items[i] != null && items[i].Kind == kind)
+                {
+                    return items[i];
+                }
+            }
+            return null;
+        }
+
+        private void MoveItem(int index, int delta)
+        {
+            int target = index + delta;
+            if (target < 0 || target >= items.Count)
+            {
+                return;
+            }
+            LabelItem temp = items[index];
+            items[index] = items[target];
+            items[target] = temp;
+            BuildRows(target);
+            RefreshPreview();
+        }
+
+        private void DeleteItem(int index)
+        {
+            if (index < 0 || index >= items.Count)
+            {
+                return;
+            }
+            items.RemoveAt(index);
+            int next = index < items.Count ? index : items.Count - 1;
+            BuildRows(next);
+            RefreshPreview();
+        }
+
+        private bool HasContent()
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (!string.IsNullOrEmpty((items[i].Text ?? "").Trim()))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        #endregion
+
+        #region 预览与打印
 
         private void RefreshPreview()
         {
+            previewTimer.Stop();
+            previewTimer.Start();
+        }
+
+        private void RefreshPreviewNow()
+        {
+            previewTimer.Stop();
+
+            bool overflow = false;
+            if (!manualLayout)
+            {
+                overflow = LabelRenderer.Arrange(items);
+            }
+
             LabelResult result;
             try
             {
@@ -616,16 +1168,18 @@ namespace ZplLabelLite
             }
             catch (Exception ex)
             {
-                SetStatus("预览生成失败：" + ex.Message, ErrorColor);
+                SetStatus("预览生成失败：" + ex.Message, Theme.Error);
                 printButton.Enabled = false;
                 return;
             }
 
             current = result;
-            preview.SetLabel(result.Preview);
+            bool hasContent = HasContent();
+            preview.SetLabel(result.Preview, result.Error, hasContent);
 
             bool hasError = !string.IsNullOrEmpty(result.Error);
-            printButton.Enabled = !busy && !hasError;
+            printButton.Enabled = !busy && !hasError && hasContent;
+
             if (busy)
             {
                 return;
@@ -633,31 +1187,53 @@ namespace ZplLabelLite
 
             if (hasError)
             {
-                SetStatus(result.Error, ErrorColor);
+                SetStatus(result.Error, Theme.Error);
                 return;
             }
 
-            string text = "就绪 · " + items.Count + " 项 · 531 × 354 点";
+            if (!hasContent)
+            {
+                SetStatus("添加内容后即可打印", Theme.LightMuted);
+                return;
+            }
+
+            StringBuilder text = new StringBuilder();
+            text.Append("就绪 · ").Append(items.Count).Append(" 项");
             if (result.BarcodeCount > 0)
             {
-                text += " · " + result.BarcodeCount + " 个条码";
-                if (result.BarcodeModule < 2)
-                {
-                    text += "（模块偏窄）";
-                }
+                text.Append(" · ").Append(result.BarcodeCount).Append(" 个条码");
             }
-            SetStatus(text, MutedColor);
+            if (result.QrCount > 0)
+            {
+                text.Append(" · ").Append(result.QrCount).Append(" 个二维码");
+            }
+
+            Color color = Theme.Muted;
+            if (overflow)
+            {
+                text.Append(" · 内容超出标签");
+                color = Theme.Warn;
+            }
+            if (result.BarcodeModule > 0 && result.BarcodeModule < 2)
+            {
+                text.Append(" · 条码偏窄");
+                color = Theme.Warn;
+            }
+            SetStatus(text.ToString(), color);
         }
 
         private void SetStatus(string text, Color color)
         {
-            statusLabel.Text = text;
-            statusLabel.ForeColor = color;
+            statusView.Text = text;
+            statusView.ForeColor = color;
+            statusView.DotColor = color;
+            statusView.Invalidate();
         }
 
         private void PrintLabel()
         {
-            if (busy || current == null || !string.IsNullOrEmpty(current.Error))
+            RefreshPreviewNow();
+            if (busy || current == null || !string.IsNullOrEmpty(current.Error) || !HasContent())
             {
                 return;
             }
@@ -669,9 +1245,10 @@ namespace ZplLabelLite
 
             busy = true;
             printButton.Enabled = false;
-            SetStatus("正在发送 " + bytes.ToString("N0") + " 字节到 " + host + ":" + port + " …", Accent);
+            printButton.Text = "正在发送…";
+            SetStatus("正在发送 " + bytes.ToString("N0") + " 字节到 " + host + ":" + port + " …", Theme.Accent);
 
-            ThreadPool.QueueUserWorkItem(delegate
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
                 bool ok = false;
                 string message;
@@ -730,8 +1307,9 @@ namespace ZplLabelLite
                 return;
             }
             busy = false;
-            printButton.Enabled = current != null && string.IsNullOrEmpty(current.Error);
-            SetStatus(message, ok ? SuccessColor : ErrorColor);
+            printButton.Text = "打印标签";
+            printButton.Enabled = current != null && string.IsNullOrEmpty(current.Error) && HasContent();
+            SetStatus(message, ok ? Theme.Success : Theme.Error);
         }
 
         private void DelayedUi(Action action)
@@ -749,173 +1327,357 @@ namespace ZplLabelLite
             }
         }
 
-        private void LoadSettings()
-        {
-            try
-            {
-                if (!File.Exists(settingsPath))
-                {
-                    return;
-                }
-
-                Dictionary<string, string> values = new Dictionary<string, string>();
-                string[] lines = File.ReadAllLines(settingsPath, Encoding.UTF8);
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    int index = lines[i].IndexOf('=');
-                    if (index <= 0)
-                    {
-                        continue;
-                    }
-                    values[lines[i].Substring(0, index)] = lines[i].Substring(index + 1);
-                }
-
-                bool loaded = false;
-                string packed;
-                if (values.TryGetValue("items", out packed))
-                {
-                    List<LabelItem> decoded = DecodeItems(packed);
-                    if (decoded != null)
-                    {
-                        items = decoded;
-                        loaded = true;
-                    }
-                }
-
-                if (!loaded)
-                {
-                    // 兼容旧版固定字段的配置
-                    List<LabelItem> legacy = new List<LabelItem>();
-                    string title = ReadValue(values, "title", "");
-                    if (title.Length > 0)
-                    {
-                        legacy.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Large, title));
-                    }
-                    string line1 = ReadValue(values, "line1", "");
-                    if (line1.Length > 0)
-                    {
-                        legacy.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, line1));
-                    }
-                    string line2 = ReadValue(values, "line2", "");
-                    if (line2.Length > 0)
-                    {
-                        legacy.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, line2));
-                    }
-                    string line3 = ReadValue(values, "line3", "");
-                    if (line3.Length > 0)
-                    {
-                        legacy.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, line3));
-                    }
-                    string barcode = ReadValue(values, "barcode", "");
-                    if (barcode.Length > 0)
-                    {
-                        legacy.Add(new LabelItem(LabelItemKind.Barcode, LabelTextStyle.Normal, barcode));
-                    }
-                    if (legacy.Count > 0)
-                    {
-                        items = legacy;
-                    }
-                }
-            }
-            catch
-            {
-                // 配置损坏时使用默认值
-            }
-        }
-
-        private static List<LabelItem> DecodeItems(string packed)
-        {
-            try
-            {
-                string raw = Encoding.UTF8.GetString(Convert.FromBase64String(packed));
-                List<LabelItem> list = new List<LabelItem>();
-                string[] lines = raw.Replace("\r", "").Split('\n');
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    if (lines[i].Length == 0)
-                    {
-                        continue;
-                    }
-                    string[] parts = lines[i].Split('\t');
-                    if (parts.Length < 3)
-                    {
-                        continue;
-                    }
-                    LabelItem item = new LabelItem();
-                    item.Kind = parts[0] == "B" ? LabelItemKind.Barcode : LabelItemKind.Text;
-                    int style;
-                    item.Style = int.TryParse(parts[1], out style) && style >= 0 && style <= 2
-                        ? (LabelTextStyle)style
-                        : LabelTextStyle.Normal;
-                    StringBuilder text = new StringBuilder(parts[2]);
-                    for (int p = 3; p < parts.Length; p++)
-                    {
-                        text.Append('\t').Append(parts[p]);
-                    }
-                    item.Text = text.ToString();
-                    list.Add(item);
-                }
-                return list;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static string ReadValue(Dictionary<string, string> values, string key, string fallback)
-        {
-            string value;
-            if (values.TryGetValue(key, out value))
-            {
-                return value;
-            }
-            return fallback;
-        }
-
-        private void SaveSettings()
-        {
-            try
-            {
-                string directory = Path.GetDirectoryName(settingsPath);
-                if (!string.IsNullOrEmpty(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-
-                StringBuilder packed = new StringBuilder();
-                for (int i = 0; i < items.Count; i++)
-                {
-                    LabelItem item = items[i];
-                    string text = (item.Text ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
-                    packed.Append(item.Kind == LabelItemKind.Barcode ? 'B' : 'T').Append('\t');
-                    packed.Append((int)item.Style).Append('\t').Append(text).Append('\n');
-                }
-                string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(packed.ToString()));
-
-                string[] lines = new string[]
-                {
-                    "items=" + encoded
-                };
-                File.WriteAllLines(settingsPath, lines, new UTF8Encoding(false));
-            }
-            catch
-            {
-                // 无法保存配置时忽略
-            }
-        }
+        #endregion
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            SaveSettings();
+            if (previewTimer != null)
+            {
+                previewTimer.Stop();
+            }
             base.OnFormClosing(e);
+        }
+
+        private LabelItem ActiveItem
+        {
+            get
+            {
+                return activeIndex >= 0 && activeIndex < items.Count ? items[activeIndex] : null;
+            }
+        }
+
+        private CardBinding ActiveBinding
+        {
+            get
+            {
+                return activeIndex >= 0 && activeIndex < bindings.Count ? bindings[activeIndex] : null;
+            }
+        }
+
+        private void SyncActive()
+        {
+            LabelItem item = ActiveItem;
+            CardBinding binding = ActiveBinding;
+            if (item == null || binding == null)
+            {
+                return;
+            }
+
+            syncing = true;
+            try
+            {
+                if (binding.Size != null)
+                {
+                    binding.Size.SetValueSilent(item.FontSize);
+                }
+                if (binding.BarHeight != null)
+                {
+                    binding.BarHeight.SetValueSilent(item.BarcodeHeight);
+                }
+                if (binding.Hrt != null)
+                {
+                    binding.Hrt.SetValueSilent(item.BarcodeTextSize);
+                }
+                if (binding.QrSize != null)
+                {
+                    binding.QrSize.SetValueSilent(item.QrSize);
+                }
+                if (binding.Align != null)
+                {
+                    binding.Align.SelectedIndex = (int)item.Align;
+                }
+                if (binding.Bold != null)
+                {
+                    StyleBoldButton(binding.Bold, item.Bold);
+                }
+            }
+            finally
+            {
+                syncing = false;
+            }
+            preview.Invalidate();
+        }
+
+        private void SetActiveAlignment(LabelAlign align)
+        {
+            LabelItem item = ActiveItem;
+            if (item == null)
+            {
+                return;
+            }
+            item.Align = align;
+            CardBinding binding = ActiveBinding;
+            if (binding != null && binding.Align != null)
+            {
+                syncing = true;
+                try
+                {
+                    binding.Align.SelectedIndex = (int)align;
+                }
+                finally
+                {
+                    syncing = false;
+                }
+            }
+            RefreshPreview();
+        }
+
+        private void ToggleActiveBold()
+        {
+            LabelItem item = ActiveItem;
+            if (item == null || item.Kind != LabelItemKind.Text)
+            {
+                return;
+            }
+            item.Bold = !item.Bold;
+            CardBinding binding = ActiveBinding;
+            if (binding != null && binding.Bold != null)
+            {
+                StyleBoldButton(binding.Bold, item.Bold);
+            }
+            RefreshPreview();
+        }
+
+        private void AdjustActivePrimary(int direction)
+        {
+            LabelItem item = ActiveItem;
+            if (item == null || item.Kind != LabelItemKind.Text)
+            {
+                return;
+            }
+            CardBinding binding = ActiveBinding;
+
+            item.FontSize = ClampFloat(
+                item.FontSize + 0.5f * direction,
+                LabelRenderer.TextSizeMin,
+                LabelRenderer.TextSizeMax);
+            if (binding != null && binding.Size != null)
+            {
+                binding.Size.SetValueSilent(item.FontSize);
+            }
+            RefreshPreview();
+        }
+
+        private void AdjustActiveBarcodeHeight(int direction)
+        {
+            LabelItem item = ActiveItem;
+            if (item == null || item.Kind != LabelItemKind.Barcode)
+            {
+                return;
+            }
+            item.BarcodeHeight = ClampInt(
+                item.BarcodeHeight + 4 * direction,
+                LabelRenderer.BarcodeHeightMin,
+                LabelRenderer.BarcodeHeightMax);
+            CardBinding binding = ActiveBinding;
+            if (binding != null && binding.BarHeight != null)
+            {
+                binding.BarHeight.SetValueSilent(item.BarcodeHeight);
+            }
+            RefreshPreview();
+        }
+
+        private void AdjustActiveBarcodeText(int direction)
+        {
+            LabelItem item = ActiveItem;
+            if (item == null || item.Kind != LabelItemKind.Barcode)
+            {
+                return;
+            }
+            item.BarcodeTextSize = ClampFloat(
+                item.BarcodeTextSize + 0.5f * direction,
+                LabelRenderer.BarcodeTextMin,
+                LabelRenderer.BarcodeTextMax);
+            CardBinding binding = ActiveBinding;
+            if (binding != null && binding.Hrt != null)
+            {
+                binding.Hrt.SetValueSilent(item.BarcodeTextSize);
+            }
+            RefreshPreview();
+        }
+
+        private void AdjustActiveQrSize(int direction)
+        {
+            LabelItem item = ActiveItem;
+            if (item == null || item.Kind != LabelItemKind.Qr)
+            {
+                return;
+            }
+            item.QrSize = ClampInt(
+                item.QrSize + 10 * direction,
+                LabelRenderer.QrSizeMin,
+                LabelRenderer.QrSizeMax);
+            CardBinding binding = ActiveBinding;
+            if (binding != null && binding.QrSize != null)
+            {
+                binding.QrSize.SetValueSilent(item.QrSize);
+            }
+            RefreshPreview();
+        }
+
+        private static float ClampFloat(float value, float min, float max)
+        {
+            if (value < min)
+            {
+                return min;
+            }
+            if (value > max)
+            {
+                return max;
+            }
+            return value;
+        }
+
+        private static int ClampInt(int value, int min, int max)
+        {
+            if (value < min)
+            {
+                return min;
+            }
+            if (value > max)
+            {
+                return max;
+            }
+            return value;
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.P))
+            {
+                PrintLabel();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.T))
+            {
+                AddTextItem();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.B))
+            {
+                AddBarcodeItem();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.Q))
+            {
+                AddQrItem();
+                return true;
+            }
+
+            LabelItem item = ActiveItem;
+            if (item != null)
+            {
+                if (keyData == (Keys.Control | Keys.B) && item.Kind == LabelItemKind.Text)
+                {
+                    ToggleActiveBold();
+                    return true;
+                }
+                if (item.Kind == LabelItemKind.Text && keyData == (Keys.Control | Keys.L))
+                {
+                    SetActiveAlignment(LabelAlign.Left);
+                    return true;
+                }
+                if (item.Kind == LabelItemKind.Text && keyData == (Keys.Control | Keys.E))
+                {
+                    SetActiveAlignment(LabelAlign.Center);
+                    return true;
+                }
+                if (item.Kind == LabelItemKind.Text && keyData == (Keys.Control | Keys.R))
+                {
+                    SetActiveAlignment(LabelAlign.Right);
+                    return true;
+                }
+                if (item.Kind == LabelItemKind.Text &&
+                    (keyData == (Keys.Control | Keys.Oemplus) ||
+                     keyData == (Keys.Control | Keys.Add) ||
+                     keyData == (Keys.Control | Keys.Shift | Keys.Oemplus) ||
+                     keyData == (Keys.Control | Keys.Shift | Keys.Add)))
+                {
+                    AdjustActivePrimary(1);
+                    return true;
+                }
+                if (item.Kind == LabelItemKind.Text &&
+                    (keyData == (Keys.Control | Keys.OemMinus) ||
+                     keyData == (Keys.Control | Keys.Subtract) ||
+                     keyData == (Keys.Control | Keys.Shift | Keys.OemMinus)))
+                {
+                    AdjustActivePrimary(-1);
+                    return true;
+                }
+
+                if (item.Kind == LabelItemKind.Barcode)
+                {
+                    if (keyData == (Keys.Control | Keys.Up))
+                    {
+                        AdjustActiveBarcodeHeight(1);
+                        return true;
+                    }
+                    if (keyData == (Keys.Control | Keys.Down))
+                    {
+                        AdjustActiveBarcodeHeight(-1);
+                        return true;
+                    }
+                    if (keyData == (Keys.Control | Keys.Shift | Keys.Up))
+                    {
+                        AdjustActiveBarcodeText(1);
+                        return true;
+                    }
+                    if (keyData == (Keys.Control | Keys.Shift | Keys.Down))
+                    {
+                        AdjustActiveBarcodeText(-1);
+                        return true;
+                    }
+                }
+
+                if (item.Kind == LabelItemKind.Qr)
+                {
+                    if (keyData == (Keys.Control | Keys.Shift | Keys.Up))
+                    {
+                        AdjustActiveQrSize(1);
+                        return true;
+                    }
+                    if (keyData == (Keys.Control | Keys.Shift | Keys.Down))
+                    {
+                        AdjustActiveQrSize(-1);
+                        return true;
+                    }
+                }
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
         }
     }
 
-    /// <summary>按 1:1 点阵显示标签，缩放时使用最近邻保持像素清晰。</summary>
+    /// <summary>标签预览，同时支持选中、拖动和缩放元素。</summary>
     internal sealed class PreviewControl : Control
     {
+        private const int HandleSize = 9;
+
         private Bitmap label;
+        private string error;
+        private bool hasContent;
+        private float paperX = -1f;
+        private float paperY = -1f;
+        private float paperScale;
+
+        private int activeIndex = -1;
+        private int dragIndex = -1;
+        private bool dragging;
+        private bool resizing;
+        private bool fitTextOnDrag;
+        private Point dragStart;
+        private int startX;
+        private int startY;
+        private int startWidth;
+        private int startBarcodeHeight;
+        private int startQrSize;
+
+        public List<LabelItem> Items;
+        public Action<int> SelectionChanged;
+        public Action ItemChanged;
+        public Action<int> ItemActivated;
+        public Action ArrangeRequested;
+        public Action<int> DeleteRequested;
 
         public PreviewControl()
         {
@@ -925,11 +1687,70 @@ namespace ZplLabelLite
                 ControlStyles.UserPaint |
                 ControlStyles.ResizeRedraw,
                 true);
-            BackColor = Color.FromArgb(238, 241, 246);
-            Font = new Font(LabelRenderer.UiFontFamily, 9f, FontStyle.Regular, GraphicsUnit.Point);
+            BackColor = Theme.ListBg;
+            Font = Theme.Ui9;
+            ContextMenuStrip = BuildMenu();
+
+            RoundedButton arrangeButton = new RoundedButton();
+            arrangeButton.Text = "自动排列";
+            arrangeButton.Left = 104;
+            arrangeButton.Top = 17;
+            arrangeButton.Width = 84;
+            arrangeButton.Height = 26;
+            arrangeButton.SurfaceColor = Color.FromArgb(248, 250, 253);
+            arrangeButton.NormalBack = Color.White;
+            arrangeButton.HoverBack = Theme.AccentSoft;
+            arrangeButton.PressedBack = Theme.AccentSoft2;
+            arrangeButton.NormalFore = Theme.Accent;
+            arrangeButton.HoverFore = Theme.AccentDark;
+            arrangeButton.BorderColor = Theme.SoftBorder;
+            arrangeButton.Font = Theme.Ui85;
+            arrangeButton.Radius = 8f;
+            arrangeButton.ShowFocusCue = false;
+            arrangeButton.Click += delegate
+            {
+                if (ArrangeRequested != null)
+                {
+                    ArrangeRequested();
+                }
+            };
+            Controls.Add(arrangeButton);
         }
 
-        public void SetLabel(Bitmap bitmap)
+        public int ActiveIndex
+        {
+            get { return activeIndex; }
+            set
+            {
+                if (activeIndex != value)
+                {
+                    activeIndex = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        private ContextMenuStrip BuildMenu()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add("自动排列并居中", null, delegate
+            {
+                if (ArrangeRequested != null)
+                {
+                    ArrangeRequested();
+                }
+            });
+            menu.Items.Add("删除选中项", null, delegate
+            {
+                if (DeleteRequested != null && activeIndex >= 0)
+                {
+                    DeleteRequested(activeIndex);
+                }
+            });
+            return menu;
+        }
+
+        public void SetLabel(Bitmap bitmap, string errorMessage, bool contentPresent)
         {
             Bitmap old = label;
             label = bitmap;
@@ -937,66 +1758,574 @@ namespace ZplLabelLite
             {
                 old.Dispose();
             }
+            error = errorMessage;
+            hasContent = contentPresent;
             Invalidate();
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(BackColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-            using (Font titleFont = new Font(LabelRenderer.UiFontFamily, 10.5f, FontStyle.Bold, GraphicsUnit.Point))
-            using (Font smallFont = new Font(LabelRenderer.UiFontFamily, 8f, FontStyle.Regular, GraphicsUnit.Point))
-            using (SolidBrush titleBrush = new SolidBrush(Color.FromArgb(51, 65, 85)))
-            using (SolidBrush mutedBrush = new SolidBrush(Color.FromArgb(120, 134, 152)))
+            using (LinearGradientBrush background = new LinearGradientBrush(
+                ClientRectangle,
+                Color.FromArgb(248, 250, 253),
+                Color.FromArgb(233, 238, 246),
+                90f))
             {
-                g.DrawString("实时预览", titleFont, titleBrush, 26f, 18f);
-                string meta = "45 × 30 mm · 300 dpi";
-                SizeF metaSize = g.MeasureString(meta, smallFont);
-                g.DrawString(meta, smallFont, mutedBrush, Width - 26 - metaSize.Width, 22f);
-
-                if (label == null)
-                {
-                    g.DrawString("正在生成预览…", smallFont, mutedBrush, 26f, 70f);
-                    return;
-                }
-
-                float availableWidth = Width - 80f;
-                float availableHeight = Height - 116f;
-                if (availableWidth < 100f || availableHeight < 80f)
-                {
-                    return;
-                }
-
-                float scale = Math.Min(availableWidth / label.Width, availableHeight / label.Height);
-                if (scale > 2.4f)
-                {
-                    scale = 2.4f;
-                }
-
-                int width = (int)Math.Round(label.Width * scale);
-                int height = (int)Math.Round(label.Height * scale);
-                int x = (Width - width) / 2;
-                int y = 58 + (int)Math.Round((availableHeight - height) / 2f);
-
-                using (SolidBrush shadow = new SolidBrush(Color.FromArgb(26, 15, 23, 42)))
-                {
-                    g.FillRectangle(shadow, x + 3, y + 6, width, height);
-                }
-
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.DrawImage(label, new Rectangle(x, y, width, height));
-
-                using (Pen border = new Pen(Color.FromArgb(214, 222, 234)))
-                {
-                    g.DrawRectangle(border, x - 1, y - 1, width + 1, height + 1);
-                }
-
-                g.DrawString("531 × 354 点 · 10.85.21.231:9100", smallFont, mutedBrush, 26f, Height - 28f);
+                g.FillRectangle(background, ClientRectangle);
             }
+
+            TextRenderer.DrawText(
+                g,
+                "实时预览",
+                Theme.Bold115,
+                new Point(28, 20),
+                Theme.Text,
+                TextFormatFlags.NoPrefix);
+
+            string dimensions = "45 × 30 mm · 300 dpi";
+            Size dimensionsSize = TextRenderer.MeasureText(dimensions, Theme.Ui8);
+            Rectangle pill = new Rectangle(
+                Width - 28 - dimensionsSize.Width - 22,
+                17,
+                dimensionsSize.Width + 22,
+                26);
+            Theme.FillRound(g, pill, 13f, Color.FromArgb(235, 255, 255, 255));
+            Theme.DrawRound(g, pill, 13f, Theme.SoftBorder, 1f);
+            TextRenderer.DrawText(
+                g,
+                dimensions,
+                Theme.Ui8,
+                pill,
+                Theme.Muted,
+                TextFormatFlags.HorizontalCenter |
+                TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPadding |
+                TextFormatFlags.NoPrefix);
+
+            if (error != null)
+            {
+                string message = "内容超出，无法打印";
+                Size messageSize = TextRenderer.MeasureText(message, Theme.Ui8);
+                Rectangle warn = new Rectangle(
+                    pill.Left - messageSize.Width - 34,
+                    17,
+                    messageSize.Width + 22,
+                    26);
+                Theme.FillRound(g, warn, 13f, Theme.ErrorSoft);
+                Theme.DrawRound(g, warn, 13f, Theme.ErrorBorder, 1f);
+                TextRenderer.DrawText(
+                    g,
+                    message,
+                    Theme.Ui8,
+                    warn,
+                    Theme.Error,
+                    TextFormatFlags.HorizontalCenter |
+                    TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
+            }
+
+            paperScale = 0f;
+            paperX = -1f;
+            paperY = -1f;
+
+            float availableWidth = Width - 88f;
+            float availableHeight = Height - 130f;
+
+            if (label == null || availableWidth < 100f || availableHeight < 80f)
+            {
+                TextRenderer.DrawText(
+                    g,
+                    "正在生成预览…",
+                    Theme.Ui85,
+                    new Point(30, 74),
+                    Theme.LightMuted,
+                    TextFormatFlags.NoPrefix);
+                return;
+            }
+
+            float scale = Math.Min(availableWidth / label.Width, availableHeight / label.Height);
+            if (scale > 2.2f)
+            {
+                scale = 2.2f;
+            }
+
+            int width = (int)Math.Round(label.Width * scale);
+            int height = (int)Math.Round(label.Height * scale);
+            int x = (Width - width) / 2;
+            int y = 66 + (int)Math.Round((availableHeight - height) / 2f);
+
+            paperX = x;
+            paperY = y;
+            paperScale = scale;
+
+            using (SolidBrush shadowOuter = new SolidBrush(Color.FromArgb(12, 15, 23, 42)))
+            using (SolidBrush shadowInner = new SolidBrush(Color.FromArgb(10, 15, 23, 42)))
+            {
+                g.FillRectangle(shadowOuter, x + 2, y + 10, width, height);
+                g.FillRectangle(shadowInner, x + 1, y + 4, width, height);
+            }
+
+            g.FillRectangle(Brushes.White, x, y, width, height);
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(label, new Rectangle(x, y, width, height));
+
+            if (!hasContent)
+            {
+                string hint1 = "在右侧添加文字、条码或二维码";
+                string hint2 = "预览会实时更新";
+                Size size1 = TextRenderer.MeasureText(hint1, Theme.Ui10);
+                Size size2 = TextRenderer.MeasureText(hint2, Theme.Ui8);
+                const int hintGap = 8;
+                int hintBlock = size1.Height + hintGap + size2.Height;
+                int hintTop = y + (height - hintBlock) / 2;
+
+                TextRenderer.DrawText(
+                    g,
+                    hint1,
+                    Theme.Ui10,
+                    new Rectangle(x, hintTop, width, size1.Height),
+                    Color.FromArgb(185, 196, 212),
+                    TextFormatFlags.HorizontalCenter |
+                    TextFormatFlags.Top |
+                    TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(
+                    g,
+                    hint2,
+                    Theme.Ui8,
+                    new Rectangle(x, hintTop + size1.Height + hintGap, width, size2.Height),
+                    Color.FromArgb(203, 211, 223),
+                    TextFormatFlags.HorizontalCenter |
+                    TextFormatFlags.Top |
+                    TextFormatFlags.NoPrefix);
+            }
+
+            using (Pen border = new Pen(error != null ? Color.FromArgb(248, 180, 180) : Color.FromArgb(214, 222, 234)))
+            {
+                g.DrawRectangle(border, x - 1, y - 1, width + 1, height + 1);
+            }
+
+            DrawSelection(g);
+
+            int dotY = Height - 33;
+            using (SolidBrush dot = new SolidBrush(Theme.Success))
+            {
+                g.FillEllipse(dot, 28, dotY + 5, 6, 6);
+            }
+            TextRenderer.DrawText(
+                g,
+                MainForm.PrinterHost + ":" + MainForm.PrinterPort,
+                Theme.Ui8,
+                new Point(40, dotY - 1),
+                Theme.Muted,
+                TextFormatFlags.NoPrefix);
+
+            string info = "531 × 354 点 · " + Math.Round(scale * 100f) + "%";
+            Size infoSize = TextRenderer.MeasureText(info, Theme.Ui8);
+            TextRenderer.DrawText(
+                g,
+                info,
+                Theme.Ui8,
+                new Point(Width - 28 - infoSize.Width, dotY - 1),
+                Theme.LightMuted,
+                TextFormatFlags.NoPrefix);
+        }
+
+        private void DrawSelection(Graphics g)
+        {
+            if (Items == null || activeIndex < 0 || activeIndex >= Items.Count || paperScale <= 0f)
+            {
+                return;
+            }
+
+            Rectangle dots = LabelRenderer.GetItemBounds(Items[activeIndex]);
+            if (dots.Width <= 0 || dots.Height <= 0)
+            {
+                return;
+            }
+
+            RectangleF rect = new RectangleF(
+                paperX + dots.X * paperScale,
+                paperY + dots.Y * paperScale,
+                dots.Width * paperScale,
+                dots.Height * paperScale);
+
+            using (Pen pen = new Pen(Color.FromArgb(210, Theme.Accent), 1.6f))
+            {
+                g.DrawRectangle(pen, rect.X, rect.Y, rect.Width, rect.Height);
+            }
+
+            Rectangle handle = HandleRect(rect);
+            using (SolidBrush fill = new SolidBrush(Color.White))
+            using (Pen pen = new Pen(Theme.Accent, 1.5f))
+            {
+                g.FillRectangle(fill, handle);
+                g.DrawRectangle(pen, handle);
+            }
+        }
+
+        private static Rectangle HandleRect(RectangleF rect)
+        {
+            return new Rectangle(
+                (int)Math.Round(rect.Right) - HandleSize / 2,
+                (int)Math.Round(rect.Bottom) - HandleSize / 2,
+                HandleSize,
+                HandleSize);
+        }
+
+        private RectangleF ScreenRect(LabelItem item)
+        {
+            Rectangle dots = LabelRenderer.GetItemBounds(item);
+            return new RectangleF(
+                paperX + dots.X * paperScale,
+                paperY + dots.Y * paperScale,
+                dots.Width * paperScale,
+                dots.Height * paperScale);
+        }
+
+        private int HitItem(Point point)
+        {
+            if (Items == null || paperScale <= 0f)
+            {
+                return -1;
+            }
+            for (int i = Items.Count - 1; i >= 0; i--)
+            {
+                LabelItem item = Items[i];
+                if (item == null || string.IsNullOrEmpty((item.Text ?? "").Trim()))
+                {
+                    continue;
+                }
+                Rectangle dots = LabelRenderer.GetItemBounds(item);
+                if (dots.Width <= 0 || dots.Height <= 0)
+                {
+                    continue;
+                }
+                if (ScreenRect(item).Contains(point))
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private bool HandleContains(Point point)
+        {
+            if (Items == null || activeIndex < 0 || activeIndex >= Items.Count || paperScale <= 0f)
+            {
+                return false;
+            }
+            Rectangle dots = LabelRenderer.GetItemBounds(Items[activeIndex]);
+            if (dots.Width <= 0 || dots.Height <= 0)
+            {
+                return false;
+            }
+            return HandleRect(ScreenRect(Items[activeIndex])).Contains(point);
+        }
+
+        private void Select(int index)
+        {
+            if (activeIndex == index)
+            {
+                Invalidate();
+                return;
+            }
+            activeIndex = index;
+            Invalidate();
+            if (SelectionChanged != null)
+            {
+                SelectionChanged(index);
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Right)
+            {
+                int rightHit = HitItem(e.Location);
+                if (rightHit >= 0)
+                {
+                    Select(rightHit);
+                }
+                return;
+            }
+            if (e.Button != MouseButtons.Left || paperScale <= 0f || Items == null)
+            {
+                return;
+            }
+
+            if (HandleContains(e.Location))
+            {
+                BeginResize(e.Location);
+                return;
+            }
+
+            int index = HitItem(e.Location);
+            if (index < 0)
+            {
+                return;
+            }
+
+            Select(index);
+            dragIndex = index;
+            dragging = true;
+            dragStart = e.Location;
+            startX = Items[index].X;
+            startY = Items[index].Y;
+            fitTextOnDrag = Items[index].Kind == LabelItemKind.Text &&
+                            Items[index].TextWidth >= LabelRenderer.ContentWidth - 2;
+            Capture = true;
+        }
+
+        private void BeginResize(Point point)
+        {
+            LabelItem item = Items[activeIndex];
+            Rectangle bounds = LabelRenderer.GetItemBounds(item);
+            dragIndex = activeIndex;
+            resizing = true;
+            dragStart = point;
+            startX = item.X;
+            startY = item.Y;
+            startWidth = bounds.Width;
+            startBarcodeHeight = item.BarcodeHeight;
+            startQrSize = item.QrSize;
+            if (startWidth <= 0)
+            {
+                startWidth = 100;
+            }
+            Capture = true;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+
+            if (Items == null || paperScale <= 0f)
+            {
+                return;
+            }
+
+            if (!dragging && !resizing)
+            {
+                if (HandleContains(e.Location))
+                {
+                    Cursor = Cursors.SizeNWSE;
+                }
+                else if (HitItem(e.Location) >= 0)
+                {
+                    Cursor = Cursors.SizeAll;
+                }
+                else
+                {
+                    Cursor = Cursors.Default;
+                }
+                return;
+            }
+
+            if (dragIndex < 0 || dragIndex >= Items.Count)
+            {
+                return;
+            }
+
+            LabelItem item = Items[dragIndex];
+            int dx = (int)Math.Round((e.X - dragStart.X) / paperScale);
+            int dy = (int)Math.Round((e.Y - dragStart.Y) / paperScale);
+
+            if (dragging)
+            {
+                if (fitTextOnDrag)
+                {
+                    int inkWidth = LabelRenderer.MeasureTextInkWidth(item);
+                    if (inkWidth < item.TextWidth)
+                    {
+                        int oldWidth = item.TextWidth;
+                        if (item.Align == LabelAlign.Center)
+                        {
+                            item.X += (oldWidth - inkWidth) / 2;
+                        }
+                        else if (item.Align == LabelAlign.Right)
+                        {
+                            item.X += oldWidth - inkWidth;
+                        }
+                        item.TextWidth = inkWidth;
+                        startX = item.X;
+                    }
+                    fitTextOnDrag = false;
+                }
+                Rectangle bounds = LabelRenderer.GetItemBounds(item);
+                int maxX = LabelRenderer.WidthDots - bounds.Width;
+                int maxY = LabelRenderer.HeightDots - bounds.Height;
+                if (maxX < 0)
+                {
+                    maxX = 0;
+                }
+                if (maxY < 0)
+                {
+                    maxY = 0;
+                }
+                item.X = Clamp(startX + dx, 0, maxX);
+                item.Y = Clamp(startY + dy, 0, maxY);
+            }
+            else if (resizing)
+            {
+                if (item.Kind == LabelItemKind.Text)
+                {
+                    int maxWidth = LabelRenderer.WidthDots - item.X;
+                    if (maxWidth < 40)
+                    {
+                        maxWidth = 40;
+                    }
+                    item.TextWidth = Clamp(startWidth + dx, 40, maxWidth);
+                }
+                else if (item.Kind == LabelItemKind.Barcode)
+                {
+                    int maxWidth = LabelRenderer.WidthDots - item.X;
+                    if (maxWidth < 20)
+                    {
+                        maxWidth = 20;
+                    }
+                    item.BarcodeWidth = Clamp(startWidth + dx, 20, maxWidth);
+                    int hrtHeight = LabelRenderer.GetBarcodeTextHeight(item);
+                    int maxHeight = LabelRenderer.HeightDots - item.Y - 4 - hrtHeight;
+                    if (maxHeight > LabelRenderer.BarcodeHeightMax)
+                    {
+                        maxHeight = LabelRenderer.BarcodeHeightMax;
+                    }
+                    if (maxHeight < LabelRenderer.BarcodeHeightMin)
+                    {
+                        maxHeight = LabelRenderer.BarcodeHeightMin;
+                    }
+                    item.BarcodeHeight = Clamp(startBarcodeHeight + dy, LabelRenderer.BarcodeHeightMin, maxHeight);
+                }
+                else
+                {
+                    int grow = Math.Max(dx, dy);
+                    int maxSize = Math.Min(LabelRenderer.QrSizeMax, Math.Min(LabelRenderer.WidthDots - item.X, LabelRenderer.HeightDots - item.Y));
+                    if (maxSize < LabelRenderer.QrSizeMin)
+                    {
+                        maxSize = LabelRenderer.QrSizeMin;
+                    }
+                    item.QrSize = Clamp(startQrSize + grow, LabelRenderer.QrSizeMin, maxSize);
+                }
+            }
+
+            Invalidate();
+            if (ItemChanged != null)
+            {
+                ItemChanged();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            dragging = false;
+            resizing = false;
+            dragIndex = -1;
+            Capture = false;
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            dragging = false;
+            resizing = false;
+            dragIndex = -1;
+            base.OnMouseCaptureChanged(e);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (Items == null || paperScale <= 0f)
+            {
+                base.OnMouseWheel(e);
+                return;
+            }
+
+            int index = HitItem(e.Location);
+            if (index < 0)
+            {
+                index = activeIndex;
+            }
+            if (index < 0 || index >= Items.Count)
+            {
+                base.OnMouseWheel(e);
+                return;
+            }
+
+            LabelItem item = Items[index];
+            int direction = e.Delta > 0 ? 1 : -1;
+            Select(index);
+
+            if (item.Kind == LabelItemKind.Text)
+            {
+                item.FontSize = LabelRenderer.ClampTextSize(item.FontSize + 0.5f * direction);
+            }
+            else if (item.Kind == LabelItemKind.Barcode)
+            {
+                int hrtHeight = LabelRenderer.GetBarcodeTextHeight(item);
+                int maxHeight = LabelRenderer.HeightDots - item.Y - 4 - hrtHeight;
+                if (maxHeight > LabelRenderer.BarcodeHeightMax)
+                {
+                    maxHeight = LabelRenderer.BarcodeHeightMax;
+                }
+                if (maxHeight < LabelRenderer.BarcodeHeightMin)
+                {
+                    maxHeight = LabelRenderer.BarcodeHeightMin;
+                }
+                item.BarcodeHeight = Clamp(item.BarcodeHeight + 4 * direction, LabelRenderer.BarcodeHeightMin, maxHeight);
+            }
+            else
+            {
+                int maxSize = Math.Min(LabelRenderer.QrSizeMax, Math.Min(LabelRenderer.WidthDots - item.X, LabelRenderer.HeightDots - item.Y));
+                if (maxSize < LabelRenderer.QrSizeMin)
+                {
+                    maxSize = LabelRenderer.QrSizeMin;
+                }
+                item.QrSize = Clamp(item.QrSize + 10 * direction, LabelRenderer.QrSizeMin, maxSize);
+            }
+
+            Invalidate();
+            if (ItemChanged != null)
+            {
+                ItemChanged();
+            }
+        }
+
+        protected override void OnMouseDoubleClick(MouseEventArgs e)
+        {
+            base.OnMouseDoubleClick(e);
+            if (e.Button != MouseButtons.Left || Items == null)
+            {
+                return;
+            }
+            int index = HitItem(e.Location);
+            if (index < 0)
+            {
+                return;
+            }
+            Select(index);
+            if (ItemActivated != null)
+            {
+                ItemActivated(index);
+            }
+        }
+
+        private static int Clamp(int value, int min, int max)
+        {
+            if (value < min)
+            {
+                return min;
+            }
+            if (value > max)
+            {
+                return max;
+            }
+            return value;
         }
 
         protected override void Dispose(bool disposing)

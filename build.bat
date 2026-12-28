@@ -18,7 +18,7 @@ if not exist dist mkdir dist
   /win32icon:icon.ico ^
   /r:System.Windows.Forms.dll ^
   /r:System.Drawing.dll ^
-  Code128.cs LabelRenderer.cs MainForm.cs Program.cs
+  Code128.cs QrCode.cs LabelRenderer.cs Ui.cs MainForm.cs Program.cs
 
 if errorlevel 1 (
   echo.

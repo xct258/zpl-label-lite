@@ -12,33 +12,60 @@ namespace ZplLabelLite
     internal enum LabelItemKind
     {
         Text = 0,
-        Barcode = 1
+        Barcode = 1,
+        Qr = 2
     }
 
-    internal enum LabelTextStyle
+    internal enum LabelAlign
     {
-        Large = 0,
-        Normal = 1,
-        Small = 2
+        Left = 0,
+        Center = 1,
+        Right = 2
     }
 
     internal sealed class LabelItem
     {
         public LabelItemKind Kind;
-        public LabelTextStyle Style;
         public string Text;
+
+        // 自由排版位置与尺寸（标签点阵坐标）
+        public int X;
+        public int Y;
+        public int TextWidth;
+        public int BarcodeWidth; // 0 = 自动
+
+        // 文字
+        public float FontSize;
+        public bool Bold;
+        public LabelAlign Align;
+
+        // 条码
+        public int BarcodeHeight;
+        public float BarcodeTextSize;
+
+        // 二维码
+        public int QrSize;
 
         public LabelItem()
         {
             Kind = LabelItemKind.Text;
-            Style = LabelTextStyle.Normal;
             Text = "";
+            X = 18;
+            Y = 16;
+            TextWidth = 495;
+            BarcodeWidth = 0;
+            FontSize = 9f;
+            Bold = false;
+            Align = LabelAlign.Left;
+            BarcodeHeight = 58;
+            BarcodeTextSize = 7f;
+            QrSize = 180;
         }
 
-        public LabelItem(LabelItemKind kind, LabelTextStyle style, string text)
+        public LabelItem(LabelItemKind kind, string text)
+            : this()
         {
             Kind = kind;
-            Style = style;
             Text = text ?? "";
         }
     }
@@ -59,10 +86,11 @@ namespace ZplLabelLite
         public int BarcodeModule;
         public int BarcodeDots;
         public int BarcodeCount;
+        public int QrCount;
     }
 
     /// <summary>
-    /// 将标签内容自动排版并绘制为 300dpi 的 1bit 点阵，
+    /// 按每个元素的自由坐标排版并绘制为 300dpi 的 1bit 点阵，
     /// 预览与 ZPL 输出使用同一份像素。
     /// </summary>
     internal static class LabelRenderer
@@ -71,11 +99,24 @@ namespace ZplLabelLite
         public const int WidthDots = 531;
         public const int HeightDots = 354;
 
-        private const int MarginX = 18;
-        private const int ContentWidth = 495;
-        private const int TopY = 16;
-        private const int BottomLimit = 338; // 354 - 16
-        private const int BarcodeBarWidth = 495;
+        public const int MarginX = 18;
+        public const int ContentWidth = 495;
+        public const int TopY = 16;
+        public const int BottomLimit = 338; // 354 - 16
+
+        public const int TextSizeMin = 6;
+        public const int TextSizeMax = 24;
+        public const int BarcodeHeightMin = 20;
+        public const int BarcodeHeightMax = 120;
+        public const int BarcodeTextMin = 5;
+        public const int BarcodeTextMax = 12;
+        public const int QrSizeMin = 80;
+        public const int QrSizeMax = 260;
+
+        private static readonly Bitmap ProbeBitmap = new Bitmap(1, 1);
+        private static readonly Graphics ProbeGraphics = Graphics.FromImage(ProbeBitmap);
+
+        private static readonly StringFormat MeasureFormat = CreateMeasureFormat();
 
         private static readonly string UiFamily;
         private static readonly string MonoFamily;
@@ -106,6 +147,13 @@ namespace ZplLabelLite
         public static string MonoFontFamily
         {
             get { return MonoFamily; }
+        }
+
+        private static StringFormat CreateMeasureFormat()
+        {
+            StringFormat format = new StringFormat(StringFormatFlags.NoWrap);
+            format.Trimming = StringTrimming.None;
+            return format;
         }
 
         private static string PickFont(params string[] candidates)
@@ -146,50 +194,36 @@ namespace ZplLabelLite
                 ? content.Items
                 : new List<LabelItem>();
 
-            bool compact;
-            int total = MeasureTotal(items, false);
-            if (TopY + total <= BottomLimit)
-            {
-                compact = false;
-            }
-            else
-            {
-                compact = true;
-                int compactTotal = MeasureTotal(items, true);
-                if (TopY + compactTotal > BottomLimit)
-                {
-                    result.Error = "内容过多，超出标签高度，请删除部分内容";
-                }
-            }
-
             using (Bitmap canvas = new Bitmap(WidthDots, HeightDots, PixelFormat.Format24bppRgb))
             {
                 canvas.SetResolution(Dpi, Dpi);
                 using (Graphics g = Graphics.FromImage(canvas))
-                using (Font largeFont = new Font(UiFamily, Pixels(13f), FontStyle.Bold, GraphicsUnit.Pixel))
-                using (Font normalFont = new Font(UiFamily, Pixels(9f), FontStyle.Regular, GraphicsUnit.Pixel))
-                using (Font smallFont = new Font(UiFamily, Pixels(7.5f), FontStyle.Regular, GraphicsUnit.Pixel))
-                using (Font hrtFont = new Font(MonoFamily, Pixels(7f), FontStyle.Regular, GraphicsUnit.Pixel))
                 using (SolidBrush brush = new SolidBrush(Color.Black))
                 using (StringFormat left = new StringFormat())
                 using (StringFormat center = new StringFormat())
+                using (StringFormat right = new StringFormat())
                 {
                     g.Clear(Color.White);
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.SmoothingMode = SmoothingMode.None;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     g.CompositingQuality = CompositingQuality.HighQuality;
 
                     left.Alignment = StringAlignment.Near;
                     left.LineAlignment = StringAlignment.Near;
                     left.FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip;
-                    left.Trimming = StringTrimming.EllipsisCharacter;
+                    left.Trimming = StringTrimming.None;
 
                     center.Alignment = StringAlignment.Center;
                     center.LineAlignment = StringAlignment.Near;
                     center.FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip;
-                    center.Trimming = StringTrimming.EllipsisCharacter;
+                    center.Trimming = StringTrimming.None;
 
-                    int y = TopY;
+                    right.Alignment = StringAlignment.Far;
+                    right.LineAlignment = StringAlignment.Near;
+                    right.FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip;
+                    right.Trimming = StringTrimming.None;
+
                     for (int i = 0; i < items.Count; i++)
                     {
                         LabelItem item = items[i];
@@ -200,21 +234,15 @@ namespace ZplLabelLite
 
                         if (item.Kind == LabelItemKind.Barcode)
                         {
-                            DrawBarcode(g, item.Text.Trim(), hrtFont, brush, center, result, y, compact);
-                            y += BarcodeBlockHeight(compact);
+                            DrawBarcode(g, item, result, center);
+                        }
+                        else if (item.Kind == LabelItemKind.Qr)
+                        {
+                            DrawQr(g, item, result);
                         }
                         else
                         {
-                            Font font = FontForStyle(item.Style, largeFont, normalFont, smallFont);
-                            int rectHeight = TextRectHeight(item.Style, compact);
-                            DrawText(
-                                g,
-                                item.Text,
-                                font,
-                                brush,
-                                new RectangleF(MarginX, y, ContentWidth, rectHeight),
-                                left);
-                            y += TextBlockHeight(item.Style, compact);
+                            DrawTextItem(g, item, brush, left, center, right);
                         }
                     }
                 }
@@ -226,26 +254,439 @@ namespace ZplLabelLite
             return result;
         }
 
-        private static Font FontForStyle(
-            LabelTextStyle style,
-            Font large,
-            Font normal,
-            Font small)
+        private static void DrawTextItem(
+            Graphics g,
+            LabelItem item,
+            Brush brush,
+            StringFormat left,
+            StringFormat center,
+            StringFormat right)
         {
-            if (style == LabelTextStyle.Large)
+            using (Font font = CreateTextFont(item))
             {
-                return large;
+                int lineHeight = TextLineHeight(font);
+                int width = ClampTextWidth(item);
+                StringFormat format = FormatFor(item.Align, left, center, right);
+                List<string> lines = WrapText(g, item.Text, font, width);
+                for (int line = 0; line < lines.Count; line++)
+                {
+                    DrawText(
+                        g,
+                        lines[line],
+                        font,
+                        brush,
+                        new RectangleF(item.X, item.Y + line * lineHeight, width, lineHeight + 4),
+                        format);
+                }
             }
-            if (style == LabelTextStyle.Small)
-            {
-                return small;
-            }
-            return normal;
         }
 
-        private static int MeasureTotal(List<LabelItem> items, bool compact)
+        private static void DrawBarcode(Graphics g, LabelItem item, LabelResult result, StringFormat center)
         {
-            int total = 0;
+            float textSize = ClampBarcodeText(item.BarcodeTextSize);
+            using (Font hrtFont = new Font(MonoFamily, Pixels(textSize), FontStyle.Regular, GraphicsUnit.Pixel))
+            using (SolidBrush brush = new SolidBrush(Color.Black))
+            {
+                int hrtHeight = (int)Math.Ceiling(hrtFont.Size);
+                int barHeight = ClampBarcodeHeight(item.BarcodeHeight);
+
+                Code128Result encoded = Code128.Encode(item.Text.Trim());
+                if (encoded.Error != null)
+                {
+                    if (result.Error == null)
+                    {
+                        result.Error = encoded.Error;
+                    }
+                    return;
+                }
+                if (encoded.Modules <= 0)
+                {
+                    return;
+                }
+
+                int barWidth;
+                int module = GetBarcodeModule(item, encoded.Modules, out barWidth);
+                if (module < 1)
+                {
+                    if (result.Error == null)
+                    {
+                        result.Error = "条码内容过长，请缩短";
+                    }
+                    return;
+                }
+
+                int barX = item.X;
+                int barY = item.Y;
+
+                int x = barX;
+                for (int i = 0; i < encoded.Runs.Length; i++)
+                {
+                    int run = encoded.Runs[i] * module;
+                    if ((i % 2) == 0)
+                    {
+                        g.FillRectangle(brush, x, barY, run, barHeight);
+                    }
+                    x += run;
+                }
+
+                DrawText(
+                    g,
+                    item.Text.Trim(),
+                    hrtFont,
+                    brush,
+                    new RectangleF(barX, barY + barHeight + 4, barWidth, hrtHeight + 2),
+                    center);
+
+                result.BarcodeCount++;
+                if (result.BarcodeCount == 1)
+                {
+                    result.BarcodeModule = module;
+                    result.BarcodeDots = barWidth;
+                }
+            }
+        }
+
+        private static void DrawQr(Graphics g, LabelItem item, LabelResult result)
+        {
+            int requested = ClampQrSize(item.QrSize);
+            QrCodeResult qr = QrCode.Encode(item.Text.Trim());
+            if (qr.Error != null)
+            {
+                if (result.Error == null)
+                {
+                    result.Error = qr.Error;
+                }
+                return;
+            }
+
+            int totalModules = qr.Size + 8;
+            int scale = requested / totalModules;
+            if (scale < 2)
+            {
+                if (result.Error == null)
+                {
+                    result.Error = "二维码尺寸太小，请增大尺寸或缩短内容";
+                }
+                return;
+            }
+
+            int actual = totalModules * scale;
+            int left = item.X + (requested - actual) / 2;
+            int top = item.Y + (requested - actual) / 2;
+            int quiet = 4 * scale;
+
+            using (SolidBrush brush = new SolidBrush(Color.Black))
+            {
+                for (int r = 0; r < qr.Size; r++)
+                {
+                    for (int c = 0; c < qr.Size; c++)
+                    {
+                        if (qr.Modules[r, c])
+                        {
+                            g.FillRectangle(
+                                brush,
+                                left + quiet + c * scale,
+                                top + quiet + r * scale,
+                                scale,
+                                scale);
+                        }
+                    }
+                }
+            }
+
+            result.QrCount++;
+        }
+
+        private static Font CreateTextFont(LabelItem item)
+        {
+            float size = ClampTextSize(item.FontSize);
+            return new Font(
+                UiFamily,
+                Pixels(size),
+                item.Bold ? FontStyle.Bold : FontStyle.Regular,
+                GraphicsUnit.Pixel);
+        }
+
+        private static StringFormat FormatFor(LabelAlign align, StringFormat left, StringFormat center, StringFormat right)
+        {
+            if (align == LabelAlign.Center)
+            {
+                return center;
+            }
+            if (align == LabelAlign.Right)
+            {
+                return right;
+            }
+            return left;
+        }
+
+        public static int TextLineHeight(Font font)
+        {
+            return (int)Math.Ceiling(font.Size * 1.15f) + 2;
+        }
+
+        public static float ClampTextSize(float size)
+        {
+            if (size < TextSizeMin)
+            {
+                return TextSizeMin;
+            }
+            if (size > TextSizeMax)
+            {
+                return TextSizeMax;
+            }
+            return size;
+        }
+
+        public static int ClampBarcodeHeight(int height)
+        {
+            if (height < BarcodeHeightMin)
+            {
+                return BarcodeHeightMin;
+            }
+            if (height > BarcodeHeightMax)
+            {
+                return BarcodeHeightMax;
+            }
+            return height;
+        }
+
+        public static float ClampBarcodeText(float size)
+        {
+            if (size < BarcodeTextMin)
+            {
+                return BarcodeTextMin;
+            }
+            if (size > BarcodeTextMax)
+            {
+                return BarcodeTextMax;
+            }
+            return size;
+        }
+
+        public static int ClampQrSize(int size)
+        {
+            if (size < QrSizeMin)
+            {
+                return QrSizeMin;
+            }
+            if (size > QrSizeMax)
+            {
+                return QrSizeMax;
+            }
+            return size;
+        }
+
+        public static int ClampTextWidth(LabelItem item)
+        {
+            int max = WidthDots - item.X;
+            if (max < 40)
+            {
+                max = 40;
+            }
+            int width = item.TextWidth;
+            if (width < 40)
+            {
+                width = 40;
+            }
+            if (width > max)
+            {
+                width = max;
+            }
+            return width;
+        }
+
+        /// <summary>测量文字实际占用宽度，用于首次拖动时把整行文本框收窄。</summary>
+        public static int MeasureTextInkWidth(LabelItem item)
+        {
+            using (Font font = CreateTextFont(item))
+            {
+                float width = MeasureWidth(ProbeGraphics, item.Text ?? "", font);
+                int result = (int)Math.Ceiling(width) + 6;
+                if (result < 80)
+                {
+                    result = 80;
+                }
+                if (result > ContentWidth)
+                {
+                    result = ContentWidth;
+                }
+                return result;
+            }
+        }
+
+        /// <summary>按内容宽度折行；中文可在任意字之间断开，西文优先在空格处断开。</summary>
+        private static List<string> WrapText(Graphics g, string text, Font font, int maxWidth)
+        {
+            List<string> lines = new List<string>();
+            if (string.IsNullOrEmpty(text))
+            {
+                return lines;
+            }
+
+            string source = text.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+            float limit = maxWidth - 6;
+
+            int index = 0;
+            while (index < source.Length)
+            {
+                while (index < source.Length && source[index] == ' ')
+                {
+                    index++;
+                }
+                if (index >= source.Length)
+                {
+                    break;
+                }
+
+                int end = FindLineEnd(g, source, index, font, limit);
+                if (end <= index)
+                {
+                    end = index + 1;
+                }
+
+                string line = source.Substring(index, end - index).TrimEnd();
+                if (line.Length > 0)
+                {
+                    lines.Add(line);
+                }
+                index = end;
+            }
+
+            if (lines.Count == 0)
+            {
+                lines.Add("");
+            }
+            return lines;
+        }
+
+        private static int FindLineEnd(Graphics g, string text, int start, Font font, float maxWidth)
+        {
+            if (MeasureWidth(g, text.Substring(start), font) <= maxWidth)
+            {
+                return text.Length;
+            }
+
+            int low = 1;
+            int high = text.Length - start;
+            int best = 1;
+            while (low <= high)
+            {
+                int mid = (low + high) / 2;
+                if (MeasureWidth(g, text.Substring(start, mid), font) <= maxWidth)
+                {
+                    best = mid;
+                    low = mid + 1;
+                }
+                else
+                {
+                    high = mid - 1;
+                }
+            }
+
+            int breakAt = start + best;
+            int lastSpace = text.LastIndexOf(' ', breakAt - 1, best);
+            if (lastSpace > start)
+            {
+                breakAt = lastSpace;
+            }
+            if (breakAt > start && breakAt < text.Length && char.IsLowSurrogate(text[breakAt]))
+            {
+                breakAt--;
+            }
+            return breakAt;
+        }
+
+        private static float MeasureWidth(Graphics g, string text, Font font)
+        {
+            if (text.Length == 0)
+            {
+                return 0f;
+            }
+            return g.MeasureString(text, font, new PointF(0f, 0f), MeasureFormat).Width;
+        }
+
+        private static int GetBarcodeModule(LabelItem item, int moduleCount, out int barWidth)
+        {
+            int target = item.BarcodeWidth;
+            if (target <= 0)
+            {
+                target = ContentWidth;
+            }
+            if (target < 1)
+            {
+                target = ContentWidth;
+            }
+
+            int module = target / moduleCount;
+            if (module < 1)
+            {
+                target = WidthDots;
+                module = target / moduleCount;
+            }
+            barWidth = moduleCount * module;
+            return module;
+        }
+
+        private static int BarcodeBlockHeight(LabelItem item)
+        {
+            int hrtHeight = GetBarcodeTextHeight(item);
+            return ClampBarcodeHeight(item.BarcodeHeight) + 4 + hrtHeight;
+        }
+
+        public static int GetBarcodeTextHeight(LabelItem item)
+        {
+            return (int)Math.Ceiling(Pixels(ClampBarcodeText(item.BarcodeTextSize)));
+        }
+
+        public static Rectangle GetItemBounds(LabelItem item)
+        {
+            if (item == null)
+            {
+                return Rectangle.Empty;
+            }
+
+            if (item.Kind == LabelItemKind.Qr)
+            {
+                int size = ClampQrSize(item.QrSize);
+                return new Rectangle(item.X, item.Y, size, size);
+            }
+
+            if (item.Kind == LabelItemKind.Barcode)
+            {
+                Code128Result encoded = Code128.Encode((item.Text ?? "").Trim());
+                int width = 0;
+                if (encoded.Error == null && encoded.Modules > 0)
+                {
+                    int module;
+                    module = GetBarcodeModule(item, encoded.Modules, out width);
+                    if (module < 1)
+                    {
+                        width = 0;
+                    }
+                }
+                return new Rectangle(item.X, item.Y, width, BarcodeBlockHeight(item));
+            }
+
+            using (Font font = CreateTextFont(item))
+            {
+                int width = ClampTextWidth(item);
+                int lines = WrapText(ProbeGraphics, item.Text, font, width).Count;
+                int height = lines * TextLineHeight(font);
+                return new Rectangle(item.X, item.Y, width, height);
+            }
+        }
+
+        /// <summary>自动排列：纵向堆叠并居中，文字铺满内容宽度，条码/二维码居中。</summary>
+        public static bool Arrange(List<LabelItem> items)
+        {
+            if (items == null || items.Count == 0)
+            {
+                return false;
+            }
+
+            int count = 0;
+            int[] heights = new int[items.Count];
             for (int i = 0; i < items.Count; i++)
             {
                 LabelItem item = items[i];
@@ -253,115 +694,104 @@ namespace ZplLabelLite
                 {
                     continue;
                 }
-                total += item.Kind == LabelItemKind.Barcode
-                    ? BarcodeBlockHeight(compact)
-                    : TextBlockHeight(item.Style, compact);
+                heights[i] = ItemHeight(item);
+                count++;
             }
-            return total;
-        }
-
-        private static int TextBlockHeight(LabelTextStyle style, bool compact)
-        {
-            if (style == LabelTextStyle.Large)
+            if (count == 0)
             {
-                return compact ? 60 : 64;
+                return false;
             }
-            if (style == LabelTextStyle.Small)
-            {
-                return compact ? 34 : 40;
-            }
-            return compact ? 41 : 50;
-        }
 
-        private static int TextRectHeight(LabelTextStyle style, bool compact)
-        {
-            if (style == LabelTextStyle.Large)
+            int available = BottomLimit - TopY;
+            int gap = 8;
+            int sum = 0;
+            for (int i = 0; i < items.Count; i++)
             {
-                return compact ? 54 : 56;
-            }
-            if (style == LabelTextStyle.Small)
-            {
-                return compact ? 32 : 34;
-            }
-            return compact ? 38 : 40;
-        }
-
-        private static int BarcodeBlockHeight(bool compact)
-        {
-            return compact ? 96 : 108;
-        }
-
-        private static int BarcodeBarHeight(bool compact)
-        {
-            return compact ? 50 : 58;
-        }
-
-        private static void DrawBarcode(
-            Graphics g,
-            string data,
-            Font hrtFont,
-            Brush brush,
-            StringFormat center,
-            LabelResult result,
-            int y,
-            bool compact)
-        {
-            Code128Result encoded = Code128.Encode(data);
-            if (encoded.Error != null)
-            {
-                if (result.Error == null)
+                if (heights[i] > 0)
                 {
-                    result.Error = encoded.Error;
+                    sum += heights[i];
                 }
-                return;
             }
-            if (encoded.Modules <= 0)
+            sum += gap * (count - 1);
+            if (sum > available)
             {
-                return;
-            }
-
-            int module = BarcodeBarWidth / (encoded.Modules + 20);
-            if (module > 4)
-            {
-                module = 4;
-            }
-            if (module < 1)
-            {
-                if (result.Error == null)
+                gap = 2;
+                sum = 0;
+                for (int i = 0; i < items.Count; i++)
                 {
-                    result.Error = "条码内容过长，请缩短";
+                    if (heights[i] > 0)
+                    {
+                        sum += heights[i];
+                    }
                 }
-                return;
+                sum += gap * (count - 1);
             }
 
-            int barHeight = BarcodeBarHeight(compact);
-            int barY = y + 8;
-            int barLeft = MarginX + 10 * module;
-            int barWidth = encoded.Modules * module;
-            int x = barLeft;
-            for (int i = 0; i < encoded.Runs.Length; i++)
+            bool overflow = sum > available;
+            int y = TopY + Math.Max(0, (available - sum) / 2);
+            bool first = true;
+            for (int i = 0; i < items.Count; i++)
             {
-                int run = encoded.Runs[i] * module;
-                if ((i % 2) == 0)
+                LabelItem item = items[i];
+                if (item == null || heights[i] <= 0)
                 {
-                    g.FillRectangle(brush, x, barY, run, barHeight);
+                    continue;
                 }
-                x += run;
+
+                if (item.Kind == LabelItemKind.Text)
+                {
+                    item.TextWidth = ContentWidth;
+                    item.X = MarginX;
+                }
+                else if (item.Kind == LabelItemKind.Barcode)
+                {
+                    item.BarcodeWidth = 0;
+                    Code128Result encoded = Code128.Encode((item.Text ?? "").Trim());
+                    int width = 0;
+                    if (encoded.Error == null && encoded.Modules > 0)
+                    {
+                        int module;
+                        module = GetBarcodeModule(item, encoded.Modules, out width);
+                        if (module < 1)
+                        {
+                            width = 0;
+                        }
+                    }
+                    item.X = MarginX + Math.Max(0, (ContentWidth - width) / 2);
+                }
+                else
+                {
+                    item.QrSize = ClampQrSize(item.QrSize);
+                    item.X = MarginX + Math.Max(0, (ContentWidth - item.QrSize) / 2);
+                }
+
+                if (!first)
+                {
+                    y += gap;
+                }
+                first = false;
+                item.Y = y;
+                y += heights[i];
             }
 
-            DrawText(
-                g,
-                data,
-                hrtFont,
-                brush,
-                new RectangleF(barLeft, barY + barHeight + 4, barWidth, 30),
-                center);
+            return overflow;
+        }
 
-            result.BarcodeCount++;
-            if (result.BarcodeCount == 1)
+        private static int ItemHeight(LabelItem item)
+        {
+            if (item.Kind == LabelItemKind.Qr)
             {
-                result.BarcodeModule = module;
-                result.BarcodeDots = barWidth;
+                return ClampQrSize(item.QrSize);
+            }
+            if (item.Kind == LabelItemKind.Barcode)
+            {
+                return BarcodeBlockHeight(item);
+            }
+            using (Font font = CreateTextFont(item))
+            {
+                int width = ClampTextWidth(item);
+                int lines = WrapText(ProbeGraphics, item.Text, font, width).Count;
+                return lines * TextLineHeight(font);
             }
         }
 

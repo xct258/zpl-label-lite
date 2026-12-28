@@ -3,14 +3,15 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ZPL 标签打印 Lite")]
 [assembly: AssemblyDescription("45×30mm / 300dpi ZPL 标签打印工具（精简版）")]
 [assembly: AssemblyProduct("ZPL Label Lite")]
 [assembly: AssemblyCompany("ZPL Label Lite")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 
 namespace ZplLabelLite
 {
@@ -26,15 +27,19 @@ namespace ZplLabelLite
                 string barcode = args.Length >= 3 ? args[2] : "WM300-2026-0001";
 
                 LabelContent content = new LabelContent();
-                content.Items.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Large, "产品标签"));
-                content.Items.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "名称：无线鼠标"));
-                content.Items.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "型号：WM-300"));
-                content.Items.Add(new LabelItem(LabelItemKind.Text, LabelTextStyle.Normal, "规格：2.4GHz 无线"));
+                LabelItem titleItem = new LabelItem(LabelItemKind.Text, "产品标签");
+                titleItem.FontSize = 13f;
+                titleItem.Bold = true;
+                content.Items.Add(titleItem);
+                content.Items.Add(new LabelItem(LabelItemKind.Text, "名称：无线鼠标"));
+                content.Items.Add(new LabelItem(LabelItemKind.Text, "型号：WM-300"));
+                content.Items.Add(new LabelItem(LabelItemKind.Text, "规格：2.4GHz 无线"));
                 if (!string.IsNullOrEmpty(barcode))
                 {
-                    content.Items.Add(new LabelItem(LabelItemKind.Barcode, LabelTextStyle.Normal, barcode));
+                    content.Items.Add(new LabelItem(LabelItemKind.Barcode, barcode));
                 }
 
+                LabelRenderer.Arrange(content.Items);
                 LabelResult result = LabelRenderer.Render(content);
                 result.Preview.Save(pngPath, ImageFormat.Png);
                 result.Preview.Dispose();
@@ -54,7 +59,24 @@ namespace ZplLabelLite
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+
+            // 单实例：避免误开多个窗口
+            bool created;
+            using (Mutex mutex = new Mutex(true, "ZplLabelLite.SingleInstance", out created))
+            {
+                if (!created)
+                {
+                    MessageBox.Show(
+                        "ZPL 标签打印 Lite 已经在运行，请切换到已打开的窗口。",
+                        "ZPL 标签打印 Lite",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+
+                Application.Run(new MainForm());
+                GC.KeepAlive(mutex);
+            }
         }
     }
 }
