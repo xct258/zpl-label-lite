@@ -15,7 +15,7 @@ mcs -target:winexe -optimize+ \
   -r:System.Windows.Forms.dll \
   -r:System.Drawing.dll \
   -r:System.Web.Extensions.dll \
-  Code128.cs QrCode.cs LabelRenderer.cs Ui.cs Templates.cs MainForm.cs Program.cs
+  Code128.cs QrCode.cs LabelRenderer.cs Ui.cs Templates.cs TemplateDialog.cs MainForm.cs Program.cs
 
 echo "已生成 dist/ZplLabelLite.exe"
 ls -lh dist/ZplLabelLite.exe

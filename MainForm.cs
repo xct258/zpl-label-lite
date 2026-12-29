@@ -42,6 +42,7 @@ namespace ZplLabelLite
         private bool manualLayout;
         private bool autoFit = true;
         private float autoTextMax = 24f;
+        private string activeTemplateName = "";
         private int activeIndex = -1;
         private Timer previewTimer;
 
@@ -252,8 +253,8 @@ namespace ZplLabelLite
             header.Controls.Add(countChip);
 
             RoundedButton templateButton = MakeHeaderButton(header, "模板", 144, 19, 48);
-            templateButton.Click += delegate { ShowTemplateMenu(templateButton); };
-            tips.SetToolTip(templateButton, "保存当前为模板 / 从模板新建");
+            templateButton.Click += delegate { OpenTemplateDialog(); };
+            tips.SetToolTip(templateButton, "管理、保存和使用标签模板");
 
             RoundedButton addText = MakeHeaderButton(header, "+ 文字", 198, 19, 58);
             addText.Click += delegate { AddTextItem(); };
@@ -320,86 +321,24 @@ namespace ZplLabelLite
             action.Controls.Add(meta);
         }
 
-        private void ShowTemplateMenu(Control anchor)
+        private void OpenTemplateDialog()
         {
-            ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Font = Theme.Ui9;
-            ToolStripMenuItem save = new ToolStripMenuItem("保存当前为模板…");
-            save.Click += delegate { SaveTemplateDialog(); };
-            menu.Items.Add(save);
-            menu.Items.Add(new ToolStripSeparator());
-
-            List<TemplateInfo> templates = TemplateStore.ListTemplates();
-            if (templates.Count == 0)
-            {
-                ToolStripMenuItem none = new ToolStripMenuItem("暂无已保存模板");
-                none.Enabled = false;
-                menu.Items.Add(none);
-            }
-            else
-            {
-                for (int i = 0; i < templates.Count; i++)
+            using (TemplateDialog dialog = new TemplateDialog(
+                HasContent(),
+                activeTemplateName,
+                delegate(string name)
                 {
-                    TemplateInfo info = templates[i];
-                    ToolStripMenuItem entry = new ToolStripMenuItem(info.Name);
-                    entry.ToolTipText = info.FilePath;
-                    entry.Click += delegate { LoadTemplate(info); };
-                    menu.Items.Add(entry);
-                }
-            }
-            menu.Items.Add(new ToolStripSeparator());
-            ToolStripMenuItem folder = new ToolStripMenuItem("打开模板文件夹");
-            folder.Click += delegate
+                    TemplateStore.Save(name, manualLayout, autoFit, autoTextMax, items);
+                    activeTemplateName = name;
+                    RefreshPreviewNow();
+                }))
             {
-                try
+                DialogResult result = dialog.ShowDialog(this);
+                activeTemplateName = dialog.ActiveTemplateName;
+                if (result == DialogResult.OK && dialog.SelectedTemplate != null)
                 {
-                    Directory.CreateDirectory(TemplateStore.DataDirectory);
-                    System.Diagnostics.Process.Start("explorer.exe", TemplateStore.DataDirectory);
+                    LoadTemplate(dialog.SelectedTemplate);
                 }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(this, "无法打开模板目录：" + ex.Message, "模板", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-            };
-            menu.Items.Add(folder);
-            menu.Show(anchor, new Point(0, anchor.Height));
-        }
-
-        private void SaveTemplateDialog()
-        {
-            if (!HasContent())
-            {
-                MessageBox.Show(this, "当前没有内容可保存为模板。", "保存模板", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            string name = TemplatePrompt.Ask(this, "保存为模板", "");
-            if (string.IsNullOrEmpty(name))
-            {
-                return;
-            }
-            string path = TemplateStore.GetFilePath(name);
-            if (File.Exists(path))
-            {
-                DialogResult overwrite = MessageBox.Show(
-                    this,
-                    "模板「" + name + "」已存在，是否覆盖？",
-                    "保存模板",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question);
-                if (overwrite != DialogResult.Yes)
-                {
-                    return;
-                }
-            }
-            try
-            {
-                TemplateStore.Save(name, manualLayout, autoFit, autoTextMax, items);
-                RefreshPreviewNow();
-                SetStatus("已保存模板：" + name, Theme.Accent);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "保存模板失败：" + ex.Message, "保存模板", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -426,12 +365,13 @@ namespace ZplLabelLite
                 manualLayout = meta.ManualLayout;
                 autoFit = meta.AutoFit;
                 autoTextMax = meta.AutoTextMax > 0 ? meta.AutoTextMax : 24f;
+                activeTemplateName = string.IsNullOrEmpty(meta.Name) ? info.Name : meta.Name;
                 preview.SetLayoutOptions(autoFit, autoTextMax);
                 activeIndex = -1;
                 BuildRows();
                 preview.ActiveIndex = -1;
                 RefreshPreviewNow();
-                SetStatus("已加载模板：" + (string.IsNullOrEmpty(meta.Name) ? info.Name : meta.Name), Theme.Accent);
+                SetStatus("已加载模板：" + activeTemplateName, Theme.Accent);
             }
             catch (Exception ex)
             {
