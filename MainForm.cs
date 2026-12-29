@@ -449,7 +449,7 @@ namespace ZplLabelLite
 
             CardPanel card = new CardPanel();
             card.Width = CardWidth;
-            card.Height = 86;
+            card.Height = (isQr || isBarcode) ? 118 : 86;
             card.Margin = new Padding(0, 0, 0, 10);
             card.SurfaceColor = Theme.ListBg;
 
@@ -638,6 +638,36 @@ namespace ZplLabelLite
                     MoveItem(index, 1);
                 }
             };
+
+            if (isQr || isBarcode)
+            {
+                Label captionLabel = new Label();
+                captionLabel.Left = 12;
+                captionLabel.Top = 88;
+                captionLabel.Width = 28;
+                captionLabel.Height = 20;
+                captionLabel.Text = "说明";
+                captionLabel.Font = Theme.Ui8;
+                captionLabel.ForeColor = Theme.Muted;
+                captionLabel.BackColor = Theme.ListBg;
+                captionLabel.TextAlign = ContentAlignment.MiddleLeft;
+                card.Controls.Add(captionLabel);
+
+                TextBox captionBox = AddInput(card, 44, 80, CardWidth - 56, 30);
+                captionBox.Text = item.Caption ?? "";
+                captionBox.TextChanged += delegate
+                {
+                    item.Caption = captionBox.Text;
+                    RefreshPreview();
+                };
+                captionBox.GotFocus += delegate { SetActiveIndex(index); };
+                captionLabel.MouseDown += delegate { FocusBox(captionBox, false); };
+                tips.SetToolTip(
+                    captionBox,
+                    isQr
+                        ? "说明文本（可选），显示在二维码下方"
+                        : "说明文本（可选），填写后替代条码下方内容");
+            }
 
             input = textBox;
             bindings.Add(binding);
@@ -1463,7 +1493,9 @@ namespace ZplLabelLite
                         return true;
                     }
                 }
-                else if (item.QrSize != item.PreferredQrSize)
+                else if (item.QrSize != item.PreferredQrSize ||
+                         (!string.IsNullOrEmpty((item.Caption ?? "").Trim()) &&
+                          Math.Abs(item.QrCaptionSize - item.PreferredQrCaptionSize) > 0.01f))
                 {
                     return true;
                 }

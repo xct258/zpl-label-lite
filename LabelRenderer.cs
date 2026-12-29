@@ -27,6 +27,7 @@ namespace ZplLabelLite
     {
         public LabelItemKind Kind;
         public string Text;
+        public string Caption; // 说明文本（可选，显示在二维码下方或替代条码下方内容）
 
         // 自由排版位置与尺寸（标签点阵坐标）
         public int X;
@@ -44,6 +45,8 @@ namespace ZplLabelLite
         private float preferredBarcodeTextSize;
         private int qrSize;
         private int preferredQrSize;
+        private float qrCaptionSize;
+        private float preferredQrCaptionSize;
 
         /// <summary>当前字号（自动布局可能缩小）；赋值会同时记录用户期望字号。</summary>
         public float FontSize
@@ -72,11 +75,17 @@ namespace ZplLabelLite
             get { return qrSize; }
             set { qrSize = value; preferredQrSize = value; }
         }
+        public float QrCaptionSize
+        {
+            get { return qrCaptionSize; }
+            set { qrCaptionSize = value; preferredQrCaptionSize = value; }
+        }
 
         internal float PreferredFontSize { get { return preferredFontSize; } }
         internal int PreferredBarcodeHeight { get { return preferredBarcodeHeight; } }
         internal float PreferredBarcodeTextSize { get { return preferredBarcodeTextSize; } }
         internal int PreferredQrSize { get { return preferredQrSize; } }
+        internal float PreferredQrCaptionSize { get { return preferredQrCaptionSize; } }
 
         internal void RestorePreferredSize()
         {
@@ -84,6 +93,7 @@ namespace ZplLabelLite
             barcodeHeight = preferredBarcodeHeight;
             barcodeTextSize = preferredBarcodeTextSize;
             qrSize = preferredQrSize;
+            qrCaptionSize = preferredQrCaptionSize;
         }
 
         internal void SetLayoutFontSize(float value)
@@ -106,10 +116,16 @@ namespace ZplLabelLite
             qrSize = value;
         }
 
+        internal void SetLayoutQrCaptionSize(float value)
+        {
+            qrCaptionSize = value;
+        }
+
         public LabelItem()
         {
             Kind = LabelItemKind.Text;
             Text = "";
+            Caption = "";
             X = 18;
             Y = 16;
             TextWidth = 495;
@@ -121,6 +137,7 @@ namespace ZplLabelLite
             BarcodeHeight = 58;
             BarcodeTextSize = 7f;
             QrSize = 180;
+            QrCaptionSize = 9f;
         }
 
         public LabelItem(LabelItemKind kind, string text)
@@ -173,6 +190,8 @@ namespace ZplLabelLite
         public const int BarcodeTextMax = 12;
         public const int QrSizeMin = 80;
         public const int QrSizeMax = 260;
+        public const int QrCaptionSizeMin = 5;
+        public const int QrCaptionSizeMax = 24;
 
         private static readonly Bitmap ProbeBitmap = new Bitmap(1, 1);
         private static readonly Graphics ProbeGraphics = Graphics.FromImage(ProbeBitmap);
@@ -299,7 +318,7 @@ namespace ZplLabelLite
                         }
                         else if (item.Kind == LabelItemKind.Qr)
                         {
-                            DrawQr(g, item, result);
+                            DrawQr(g, item, result, center);
                         }
                         else
                         {
@@ -345,7 +364,10 @@ namespace ZplLabelLite
         private static void DrawBarcode(Graphics g, LabelItem item, LabelResult result, StringFormat center)
         {
             float textSize = ClampBarcodeText(item.BarcodeTextSize);
-            using (Font hrtFont = new Font(MonoFamily, Pixels(textSize), FontStyle.Regular, GraphicsUnit.Pixel))
+            bool useCaption = HasCaption(item);
+            string displayText = useCaption ? item.Caption.Trim() : item.Text.Trim();
+            string fontFamily = useCaption ? UiFamily : MonoFamily;
+            using (Font hrtFont = new Font(fontFamily, Pixels(textSize), FontStyle.Regular, GraphicsUnit.Pixel))
             using (SolidBrush brush = new SolidBrush(Color.Black))
             {
                 int hrtHeight = (int)Math.Ceiling(hrtFont.Size);
@@ -392,7 +414,7 @@ namespace ZplLabelLite
 
                 DrawText(
                     g,
-                    item.Text.Trim(),
+                    displayText,
                     hrtFont,
                     brush,
                     new RectangleF(barX, barY + barHeight + 4, barWidth, hrtHeight + 2),
@@ -407,7 +429,7 @@ namespace ZplLabelLite
             }
         }
 
-        private static void DrawQr(Graphics g, LabelItem item, LabelResult result)
+        private static void DrawQr(Graphics g, LabelItem item, LabelResult result, StringFormat center)
         {
             int requested = ClampQrSize(item.QrSize);
             QrCodeResult qr = QrCode.Encode(item.Text.Trim());
@@ -431,8 +453,11 @@ namespace ZplLabelLite
                 return;
             }
 
+            int blockWidth = GetQrBlockWidth(item);
+            int blockLeft = item.X;
+            int qrLeft = blockLeft + (blockWidth - requested) / 2;
             int actual = totalModules * scale;
-            int left = item.X + (requested - actual) / 2;
+            int left = qrLeft + (requested - actual) / 2;
             int top = item.Y + (requested - actual) / 2;
             int quiet = 4 * scale;
 
@@ -450,6 +475,27 @@ namespace ZplLabelLite
                                 top + quiet + r * scale,
                                 scale,
                                 scale);
+                        }
+                    }
+                }
+
+                string caption = (item.Caption ?? "").Trim();
+                if (caption.Length > 0)
+                {
+                    using (Font captionFont = CreateQrCaptionFont(item))
+                    {
+                        List<string> lines = WrapText(g, caption, captionFont, blockWidth);
+                        int lineHeight = TextLineHeight(captionFont);
+                        int captionY = item.Y + requested + 4;
+                        for (int i = 0; i < lines.Count; i++)
+                        {
+                            DrawText(
+                                g,
+                                lines[i],
+                                captionFont,
+                                brush,
+                                new RectangleF(blockLeft, captionY + i * lineHeight, blockWidth, lineHeight + 4),
+                                center);
                         }
                     }
                 }
@@ -536,6 +582,74 @@ namespace ZplLabelLite
                 return QrSizeMax;
             }
             return size;
+        }
+
+        public static float ClampQrCaptionSize(float size)
+        {
+            if (size < QrCaptionSizeMin)
+            {
+                return QrCaptionSizeMin;
+            }
+            if (size > QrCaptionSizeMax)
+            {
+                return QrCaptionSizeMax;
+            }
+            return size;
+        }
+
+        private static bool HasCaption(LabelItem item)
+        {
+            return item != null && !string.IsNullOrEmpty((item.Caption ?? "").Trim());
+        }
+
+        private static Font CreateQrCaptionFont(LabelItem item)
+        {
+            float size = ClampQrCaptionSize(item.QrCaptionSize);
+            return new Font(
+                UiFamily,
+                Pixels(size),
+                FontStyle.Regular,
+                GraphicsUnit.Pixel);
+        }
+
+        public static int GetQrBlockWidth(LabelItem item)
+        {
+            int qrSize = ClampQrSize(item.QrSize);
+            string caption = (item.Caption ?? "").Trim();
+            if (caption.Length == 0)
+            {
+                return qrSize;
+            }
+            using (Font font = CreateQrCaptionFont(item))
+            {
+                float ink = MeasureWidth(ProbeGraphics, caption, font);
+                int width = (int)Math.Ceiling(ink) + 6;
+                if (width < qrSize)
+                {
+                    width = qrSize;
+                }
+                if (width > ContentWidth)
+                {
+                    width = ContentWidth;
+                }
+                return width;
+            }
+        }
+
+        public static int GetQrBlockHeight(LabelItem item)
+        {
+            int qrSize = ClampQrSize(item.QrSize);
+            string caption = (item.Caption ?? "").Trim();
+            if (caption.Length == 0)
+            {
+                return qrSize;
+            }
+            int width = GetQrBlockWidth(item);
+            using (Font font = CreateQrCaptionFont(item))
+            {
+                int lines = WrapText(ProbeGraphics, caption, font, width).Count;
+                return qrSize + 4 + lines * TextLineHeight(font);
+            }
         }
 
         public static int ClampTextWidth(LabelItem item)
@@ -746,8 +860,7 @@ namespace ZplLabelLite
 
             if (item.Kind == LabelItemKind.Qr)
             {
-                int size = ClampQrSize(item.QrSize);
-                return new Rectangle(item.X, item.Y, size, size);
+                return new Rectangle(item.X, item.Y, GetQrBlockWidth(item), GetQrBlockHeight(item));
             }
 
             if (item.Kind == LabelItemKind.Barcode)
@@ -876,7 +989,8 @@ namespace ZplLabelLite
                 {
                     int qrSize = ClampQrSize(item.QrSize);
                     item.SetLayoutQrSize(qrSize);
-                    item.X = MarginX + Math.Max(0, (ContentWidth - qrSize) / 2);
+                    int blockWidth = GetQrBlockWidth(item);
+                    item.X = MarginX + Math.Max(0, (ContentWidth - blockWidth) / 2);
                 }
 
                 if (!first)
@@ -951,6 +1065,20 @@ namespace ZplLabelLite
                         size = QrSizeMax;
                     }
                     item.SetLayoutQrSize(size);
+
+                    if (HasCaption(item))
+                    {
+                        float captionSize = (float)Math.Round(item.PreferredQrCaptionSize * scale * 10f) / 10f;
+                        if (captionSize < QrCaptionSizeMin)
+                        {
+                            captionSize = QrCaptionSizeMin;
+                        }
+                        if (captionSize > QrCaptionSizeMax)
+                        {
+                            captionSize = QrCaptionSizeMax;
+                        }
+                        item.SetLayoutQrCaptionSize(captionSize);
+                    }
                 }
                 if (item.Kind == LabelItemKind.Text && !string.IsNullOrEmpty((item.Text ?? "").Trim()))
                 {
@@ -987,6 +1115,14 @@ namespace ZplLabelLite
                 else
                 {
                     ratio = QrSizeMax / (float)Math.Max(1, item.PreferredQrSize);
+                    if (HasCaption(item))
+                    {
+                        float capRatio = QrCaptionSizeMax / Math.Max(0.1f, item.PreferredQrCaptionSize);
+                        if (capRatio > ratio)
+                        {
+                            ratio = capRatio;
+                        }
+                    }
                 }
                 if (ratio > upper)
                 {
@@ -1056,7 +1192,7 @@ namespace ZplLabelLite
         {
             if (item.Kind == LabelItemKind.Qr)
             {
-                return ClampQrSize(item.QrSize);
+                return GetQrBlockHeight(item);
             }
             if (item.Kind == LabelItemKind.Barcode)
             {
