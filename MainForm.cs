@@ -1027,7 +1027,6 @@ namespace ZplLabelLite
             if (source != null)
             {
                 item.Bold = source.Bold;
-                item.Align = source.Align;
             }
             items.Insert(index, item);
             if (manualLayout)
@@ -1677,6 +1676,11 @@ namespace ZplLabelLite
                 PrintLabel();
                 return true;
             }
+            if (keyData == (Keys.Control | Keys.D0) || keyData == (Keys.Control | Keys.NumPad0))
+            {
+                preview.ResetZoom();
+                return true;
+            }
             if (keyData == (Keys.Control | Keys.T))
             {
                 AddTextItem();
@@ -1788,6 +1792,7 @@ namespace ZplLabelLite
         private float paperX = -1f;
         private float paperY = -1f;
         private float paperScale;
+        private float zoom = 1f;
 
         private int activeIndex = -1;
         private int dragIndex = -1;
@@ -1844,6 +1849,59 @@ namespace ZplLabelLite
                 }
             };
             Controls.Add(arrangeButton);
+
+            RoundedButton zoomOut = MakeZoomButton("−", 196);
+            zoomOut.Click += delegate { ChangeZoom(1f / 1.25f); };
+            Controls.Add(zoomOut);
+
+            RoundedButton zoomIn = MakeZoomButton("+", 226);
+            zoomIn.Click += delegate { ChangeZoom(1.25f); };
+            Controls.Add(zoomIn);
+        }
+
+        private static RoundedButton MakeZoomButton(string text, int left)
+        {
+            RoundedButton button = new RoundedButton();
+            button.Text = text;
+            button.Left = left;
+            button.Top = 17;
+            button.Width = 26;
+            button.Height = 26;
+            button.SurfaceColor = Color.FromArgb(248, 250, 253);
+            button.NormalBack = Color.White;
+            button.HoverBack = Theme.AccentSoft;
+            button.PressedBack = Theme.AccentSoft2;
+            button.NormalFore = Theme.Muted;
+            button.HoverFore = Theme.Accent;
+            button.BorderColor = Theme.SoftBorder;
+            button.Font = Theme.Bold10;
+            button.Radius = 8f;
+            button.ShowFocusCue = false;
+            return button;
+        }
+
+        private void ChangeZoom(float factor)
+        {
+            zoom *= factor;
+            if (zoom < 0.25f)
+            {
+                zoom = 0.25f;
+            }
+            if (zoom > 4f)
+            {
+                zoom = 4f;
+            }
+            if (Math.Abs(zoom - 1f) < 0.03f)
+            {
+                zoom = 1f;
+            }
+            Invalidate();
+        }
+
+        public void ResetZoom()
+        {
+            zoom = 1f;
+            Invalidate();
         }
 
         public int ActiveIndex
@@ -1876,6 +1934,7 @@ namespace ZplLabelLite
                     DeleteRequested(activeIndex);
                 }
             });
+            menu.Items.Add("重置预览缩放", null, delegate { ResetZoom(); });
             return menu;
         }
 
@@ -1976,10 +2035,10 @@ namespace ZplLabelLite
                 return;
             }
 
-            float scale = Math.Min(availableWidth / label.Width, availableHeight / label.Height);
-            if (scale > 2.2f)
+            float scale = Math.Min(availableWidth / label.Width, availableHeight / label.Height) * zoom;
+            if (scale > 8f)
             {
-                scale = 2.2f;
+                scale = 8f;
             }
 
             int width = (int)Math.Round(label.Width * scale);
@@ -1990,6 +2049,9 @@ namespace ZplLabelLite
             paperX = x;
             paperY = y;
             paperScale = scale;
+
+            GraphicsState clipState = g.Save();
+            g.SetClip(new Rectangle(0, 66, Width, Math.Max(0, Height - 130)));
 
             using (SolidBrush shadowOuter = new SolidBrush(Color.FromArgb(12, 15, 23, 42)))
             using (SolidBrush shadowInner = new SolidBrush(Color.FromArgb(10, 15, 23, 42)))
@@ -2039,6 +2101,7 @@ namespace ZplLabelLite
             }
 
             DrawSelection(g);
+            g.Restore(clipState);
 
             int dotY = Height - 33;
             using (SolidBrush dot = new SolidBrush(Theme.Success))
@@ -2381,6 +2444,11 @@ namespace ZplLabelLite
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
+            if ((ModifierKeys & Keys.Control) == Keys.Control)
+            {
+                ChangeZoom(e.Delta > 0 ? 1.25f : 1f / 1.25f);
+                return;
+            }
             if (Items == null || paperScale <= 0f)
             {
                 base.OnMouseWheel(e);

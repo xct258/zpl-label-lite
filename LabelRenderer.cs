@@ -133,7 +133,7 @@ namespace ZplLabelLite
             BarcodeWidth = 0;
             FontSize = 9f;
             Bold = false;
-            Align = LabelAlign.Left;
+            Align = LabelAlign.Center;
             BarcodeHeight = 58;
             BarcodeTextSize = 7f;
             QrSize = 180;
