@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using System.Windows.Forms;
@@ -39,6 +40,8 @@ namespace ZplLabelLite
         private LabelResult current;
         private bool busy;
         private bool manualLayout;
+        private bool autoFit = true;
+        private float autoTextMax = 24f;
         private int activeIndex = -1;
         private Timer previewTimer;
 
@@ -50,6 +53,7 @@ namespace ZplLabelLite
             public Stepper QrSize;
             public RoundedButton Bold;
             public SegmentControl Align;
+            public RoundedButton Lock;
         }
 
         public MainForm()
@@ -57,7 +61,7 @@ namespace ZplLabelLite
             items = new List<LabelItem>();
 
             previewTimer = new System.Windows.Forms.Timer();
-            previewTimer.Interval = 90;
+            previewTimer.Interval = 120;
             previewTimer.Tick += delegate
             {
                 previewTimer.Stop();
@@ -154,6 +158,12 @@ namespace ZplLabelLite
             {
                 DeleteItem(index);
             };
+            preview.LayoutOptionsChanged = delegate
+            {
+                autoFit = preview.AutoFitEnabled;
+                autoTextMax = preview.AutoTextMax;
+                RefreshPreviewNow();
+            };
             root.Controls.Add(preview, 0, 0);
             tips.SetToolTip(preview, "拖动可移动；拖动右下角缩放；滚轮可调大小；右键可自动排列");
 
@@ -238,15 +248,19 @@ namespace ZplLabelLite
             countChip.Fit();
             header.Controls.Add(countChip);
 
-            RoundedButton addText = MakeHeaderButton(header, "+ 文字", 172, 19);
+            RoundedButton templateButton = MakeHeaderButton(header, "模板", 144, 19, 48);
+            templateButton.Click += delegate { ShowTemplateMenu(templateButton); };
+            tips.SetToolTip(templateButton, "保存当前为模板 / 从模板新建");
+
+            RoundedButton addText = MakeHeaderButton(header, "+ 文字", 198, 19, 58);
             addText.Click += delegate { AddTextItem(); };
             tips.SetToolTip(addText, "添加一行文字（Ctrl+T）");
 
-            RoundedButton addBarcode = MakeHeaderButton(header, "+ 条码", 244, 19);
+            RoundedButton addBarcode = MakeHeaderButton(header, "+ 条码", 260, 19, 58);
             addBarcode.Click += delegate { AddBarcodeItem(); };
             tips.SetToolTip(addBarcode, "添加一个 Code 128 条码（Ctrl+Shift+B）");
 
-            RoundedButton addQr = MakeHeaderButton(header, "+ 二维码", 316, 19);
+            RoundedButton addQr = MakeHeaderButton(header, "+ 二维码", 322, 19, 58);
             addQr.Click += delegate { AddQrItem(); };
             tips.SetToolTip(addQr, "添加一个二维码（Ctrl+Shift+Q）");
         }
@@ -303,13 +317,132 @@ namespace ZplLabelLite
             action.Controls.Add(meta);
         }
 
-        private RoundedButton MakeHeaderButton(Control parent, string text, int x, int y)
+        private void ShowTemplateMenu(Control anchor)
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Font = Theme.Ui9;
+            ToolStripMenuItem save = new ToolStripMenuItem("保存当前为模板…");
+            save.Click += delegate { SaveTemplateDialog(); };
+            menu.Items.Add(save);
+            menu.Items.Add(new ToolStripSeparator());
+
+            List<TemplateInfo> templates = TemplateStore.ListTemplates();
+            if (templates.Count == 0)
+            {
+                ToolStripMenuItem none = new ToolStripMenuItem("暂无已保存模板");
+                none.Enabled = false;
+                menu.Items.Add(none);
+            }
+            else
+            {
+                for (int i = 0; i < templates.Count; i++)
+                {
+                    TemplateInfo info = templates[i];
+                    ToolStripMenuItem entry = new ToolStripMenuItem(info.Name);
+                    entry.ToolTipText = info.FilePath;
+                    entry.Click += delegate { LoadTemplate(info); };
+                    menu.Items.Add(entry);
+                }
+            }
+            menu.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem folder = new ToolStripMenuItem("打开模板文件夹");
+            folder.Click += delegate
+            {
+                try
+                {
+                    Directory.CreateDirectory(TemplateStore.DataDirectory);
+                    System.Diagnostics.Process.Start("explorer.exe", TemplateStore.DataDirectory);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "无法打开模板目录：" + ex.Message, "模板", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
+            menu.Items.Add(folder);
+            menu.Show(anchor, new Point(0, anchor.Height));
+        }
+
+        private void SaveTemplateDialog()
+        {
+            if (!HasContent())
+            {
+                MessageBox.Show(this, "当前没有内容可保存为模板。", "保存模板", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string name = TemplatePrompt.Ask(this, "保存为模板", "");
+            if (string.IsNullOrEmpty(name))
+            {
+                return;
+            }
+            string path = TemplateStore.GetFilePath(name);
+            if (File.Exists(path))
+            {
+                DialogResult overwrite = MessageBox.Show(
+                    this,
+                    "模板「" + name + "」已存在，是否覆盖？",
+                    "保存模板",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (overwrite != DialogResult.Yes)
+                {
+                    return;
+                }
+            }
+            try
+            {
+                TemplateStore.Save(name, manualLayout, autoFit, autoTextMax, items);
+                RefreshPreviewNow();
+                SetStatus("已保存模板：" + name, Theme.Accent);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "保存模板失败：" + ex.Message, "保存模板", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void LoadTemplate(TemplateInfo info)
+        {
+            if (items.Count > 0)
+            {
+                DialogResult replace = MessageBox.Show(
+                    this,
+                    "加载模板「" + info.Name + "」将替换当前标签内容，是否继续？",
+                    "使用模板",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (replace != DialogResult.Yes)
+                {
+                    return;
+                }
+            }
+            try
+            {
+                LabelTemplateData meta;
+                List<LabelItem> loaded = TemplateStore.Load(info.FilePath, out meta);
+                items = loaded;
+                manualLayout = meta.ManualLayout;
+                autoFit = meta.AutoFit;
+                autoTextMax = meta.AutoTextMax > 0 ? meta.AutoTextMax : 24f;
+                preview.SetLayoutOptions(autoFit, autoTextMax);
+                activeIndex = -1;
+                BuildRows();
+                preview.ActiveIndex = -1;
+                RefreshPreviewNow();
+                SetStatus("已加载模板：" + (string.IsNullOrEmpty(meta.Name) ? info.Name : meta.Name), Theme.Accent);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "加载模板失败：" + ex.Message, "使用模板", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private RoundedButton MakeHeaderButton(Control parent, string text, int x, int y, int width = 68)
         {
             RoundedButton button = new RoundedButton();
             button.Text = text;
             button.Left = x;
             button.Top = y;
-            button.Width = 68;
+            button.Width = width;
             button.Height = 30;
             button.SurfaceColor = Color.White;
             button.NormalBack = Color.White;
@@ -323,6 +456,33 @@ namespace ZplLabelLite
             button.ShowFocusCue = false;
             parent.Controls.Add(button);
             return button;
+        }
+
+        private static void StyleLockButton(RoundedButton button, LabelItem item)
+        {
+            if (button == null)
+            {
+                return;
+            }
+            if (item != null && item.SizeLocked)
+            {
+                button.Text = "锁定";
+                button.NormalBack = Color.FromArgb(255, 244, 229);
+                button.HoverBack = Color.FromArgb(255, 237, 213);
+                button.PressedBack = Color.FromArgb(254, 226, 190);
+                button.NormalFore = Color.FromArgb(180, 83, 9);
+                button.HoverFore = Color.FromArgb(146, 64, 14);
+            }
+            else
+            {
+                button.Text = "自动";
+                button.NormalBack = Color.White;
+                button.HoverBack = Theme.AccentSoft;
+                button.PressedBack = Theme.AccentSoft2;
+                button.NormalFore = Theme.Accent;
+                button.HoverFore = Theme.AccentDark;
+            }
+            button.Invalidate();
         }
 
         private RoundedButton MakeMiniButton(Control parent, string text, int left)
@@ -487,6 +647,7 @@ namespace ZplLabelLite
                 {
                     SetActiveIndex(index);
                     item.QrSize = (int)Math.Round(qrSize.Value);
+                    item.LockSize();
                     RefreshPreview();
                 };
                 tips.SetToolTip(qrSize, "二维码大小，单位点（Ctrl+Shift+↑ / Ctrl+Shift+↓）");
@@ -501,6 +662,7 @@ namespace ZplLabelLite
                 {
                     SetActiveIndex(index);
                     item.BarcodeHeight = (int)Math.Round(barHeight.Value);
+                    item.LockSize();
                     RefreshPreview();
                 };
                 tips.SetToolTip(barHeight, "条码高度，单位点（Ctrl+↑ / Ctrl+↓）");
@@ -513,6 +675,7 @@ namespace ZplLabelLite
                 {
                     SetActiveIndex(index);
                     item.BarcodeTextSize = (float)hrt.Value;
+                    item.LockSize();
                     RefreshPreview();
                 };
                 tips.SetToolTip(hrt, "条码下方字符大小（Ctrl+Shift+↑ / Ctrl+Shift+↓）");
@@ -528,6 +691,7 @@ namespace ZplLabelLite
                     SetActiveIndex(index);
                     item.FontSize = (float)size.Value;
                     LabelRenderer.FitTextWidth(item);
+                    item.LockSize();
                     RefreshPreview();
                 };
                 tips.SetToolTip(size, "字号（Ctrl+减号 / Ctrl+加号）");
@@ -580,7 +744,8 @@ namespace ZplLabelLite
             tips.SetToolTip(remove, "删除这一项");
             remove.Click += delegate { DeleteItem(index); };
 
-            TextBox textBox = AddInput(card, 12, 44, CardWidth - 24, 32);
+            int inputWidth = (isQr || isBarcode) ? CardWidth - 24 : CardWidth - 70;
+            TextBox textBox = AddInput(card, 12, 44, inputWidth, 32);
             textBox.Text = item.Text;
             if (isBarcode)
             {
@@ -653,7 +818,7 @@ namespace ZplLabelLite
                 captionLabel.TextAlign = ContentAlignment.MiddleLeft;
                 card.Controls.Add(captionLabel);
 
-                TextBox captionBox = AddInput(card, 44, 80, CardWidth - 56, 30);
+                TextBox captionBox = AddInput(card, 44, 80, CardWidth - 102, 30);
                 captionBox.Text = item.Caption ?? "";
                 captionBox.TextChanged += delegate
                 {
@@ -668,6 +833,36 @@ namespace ZplLabelLite
                         ? "说明文本（可选），显示在二维码下方"
                         : "说明文本（可选），填写后替代条码下方内容");
             }
+
+            RoundedButton lockButton = new RoundedButton();
+            lockButton.Left = CardWidth - 50;
+            lockButton.Top = (isQr || isBarcode) ? 83 : 48;
+            lockButton.Width = 40;
+            lockButton.Height = 24;
+            lockButton.SurfaceColor = Theme.ListBg;
+            lockButton.ShowBorder = false;
+            lockButton.Radius = 6f;
+            lockButton.Font = Theme.Ui8;
+            lockButton.ShowFocusCue = false;
+            lockButton.TabStop = false;
+            StyleLockButton(lockButton, item);
+            lockButton.Click += delegate
+            {
+                SetActiveIndex(index);
+                if (item.SizeLocked)
+                {
+                    item.UnlockSize();
+                }
+                else
+                {
+                    item.LockSize();
+                }
+                StyleLockButton(lockButton, item);
+                RefreshPreviewNow();
+            };
+            tips.SetToolTip(lockButton, item.SizeLocked ? "尺寸已锁定，点击恢复自动适配" : "尺寸由自动适配控制，点击锁定当前尺寸");
+            card.Controls.Add(lockButton);
+            binding.Lock = lockButton;
 
             input = textBox;
             bindings.Add(binding);
@@ -1190,9 +1385,9 @@ namespace ZplLabelLite
             bool autoScaled = false;
             if (!manualLayout)
             {
-                overflow = LabelRenderer.Arrange(items);
+                overflow = LabelRenderer.Arrange(items, autoFit, autoTextMax);
                 SyncAllBindings();
-                autoScaled = HasAutoScaled();
+                autoScaled = autoFit && HasAutoScaled();
             }
 
             LabelResult result;
@@ -1425,6 +1620,10 @@ namespace ZplLabelLite
             {
                 StyleBoldButton(binding.Bold, item.Bold);
             }
+            if (binding.Lock != null)
+            {
+                StyleLockButton(binding.Lock, item);
+            }
         }
 
         private void SyncActive()
@@ -1473,7 +1672,7 @@ namespace ZplLabelLite
             for (int i = 0; i < items.Count; i++)
             {
                 LabelItem item = items[i];
-                if (item == null || string.IsNullOrEmpty((item.Text ?? "").Trim()))
+                if (item == null || string.IsNullOrEmpty((item.Text ?? "").Trim()) || item.SizeLocked)
                 {
                     continue;
                 }
@@ -1579,6 +1778,7 @@ namespace ZplLabelLite
                 LabelRenderer.TextSizeMin,
                 LabelRenderer.TextSizeMax);
             LabelRenderer.FitTextWidth(item);
+            item.LockSize();
             if (binding != null && binding.Size != null)
             {
                 binding.Size.SetValueSilent(item.FontSize);
@@ -1597,6 +1797,7 @@ namespace ZplLabelLite
                 item.BarcodeHeight + 4 * direction,
                 LabelRenderer.BarcodeHeightMin,
                 LabelRenderer.BarcodeHeightMax);
+            item.LockSize();
             CardBinding binding = ActiveBinding;
             if (binding != null && binding.BarHeight != null)
             {
@@ -1616,6 +1817,7 @@ namespace ZplLabelLite
                 item.BarcodeTextSize + 0.5f * direction,
                 LabelRenderer.BarcodeTextMin,
                 LabelRenderer.BarcodeTextMax);
+            item.LockSize();
             CardBinding binding = ActiveBinding;
             if (binding != null && binding.Hrt != null)
             {
@@ -1635,6 +1837,7 @@ namespace ZplLabelLite
                 item.QrSize + 10 * direction,
                 LabelRenderer.QrSizeMin,
                 LabelRenderer.QrSizeMax);
+            item.LockSize();
             CardBinding binding = ActiveBinding;
             if (binding != null && binding.QrSize != null)
             {
@@ -1793,6 +1996,11 @@ namespace ZplLabelLite
         private float paperY = -1f;
         private float paperScale;
         private float zoom = 1f;
+        private static readonly float[] TextPresetMax = new float[] { 16f, 24f, 36f };
+        private bool autoFitEnabled = true;
+        private int textPreset = 1;
+        private RoundedButton autoFitButton;
+        private RoundedButton textSizeButton;
 
         private int activeIndex = -1;
         private int dragIndex = -1;
@@ -1814,6 +2022,7 @@ namespace ZplLabelLite
         public Action<int> ItemActivated;
         public Action ArrangeRequested;
         public Action<int> DeleteRequested;
+        public Action LayoutOptionsChanged;
 
         public PreviewControl()
         {
@@ -1859,6 +2068,101 @@ namespace ZplLabelLite
             RoundedButton zoomIn = MakeZoomButton("+", 226);
             zoomIn.Click += delegate { ChangeZoom(1.25f); };
             Controls.Add(zoomIn);
+
+            autoFitButton = MakeLayoutButton("自动适配", 260, 72);
+            autoFitButton.Click += delegate
+            {
+                autoFitEnabled = !autoFitEnabled;
+                StyleLayoutButtons();
+                if (LayoutOptionsChanged != null)
+                {
+                    LayoutOptionsChanged();
+                }
+            };
+            Controls.Add(autoFitButton);
+
+            textSizeButton = MakeLayoutButton("字号 标准", 338, 76);
+            textSizeButton.Click += delegate
+            {
+                textPreset = (textPreset + 1) % TextPresetMax.Length;
+                StyleLayoutButtons();
+                if (LayoutOptionsChanged != null)
+                {
+                    LayoutOptionsChanged();
+                }
+            };
+            Controls.Add(textSizeButton);
+            StyleLayoutButtons();
+        }
+
+        public bool AutoFitEnabled
+        {
+            get { return autoFitEnabled; }
+        }
+
+        public float AutoTextMax
+        {
+            get { return TextPresetMax[textPreset]; }
+        }
+
+        private static RoundedButton MakeLayoutButton(string text, int left, int width)
+        {
+            RoundedButton button = new RoundedButton();
+            button.Text = text;
+            button.Left = left;
+            button.Top = 17;
+            button.Width = width;
+            button.Height = 26;
+            button.SurfaceColor = Color.FromArgb(248, 250, 253);
+            button.NormalBack = Color.White;
+            button.HoverBack = Theme.AccentSoft;
+            button.PressedBack = Theme.AccentSoft2;
+            button.NormalFore = Theme.Muted;
+            button.HoverFore = Theme.Accent;
+            button.BorderColor = Theme.SoftBorder;
+            button.Font = Theme.Ui85;
+            button.Radius = 8f;
+            button.ShowFocusCue = false;
+            return button;
+        }
+
+        public void SetLayoutOptions(bool enabled, float textMax)
+        {
+            autoFitEnabled = enabled;
+            int best = 1;
+            float bestDiff = float.MaxValue;
+            for (int i = 0; i < TextPresetMax.Length; i++)
+            {
+                float diff = Math.Abs(TextPresetMax[i] - textMax);
+                if (diff < bestDiff)
+                {
+                    bestDiff = diff;
+                    best = i;
+                }
+            }
+            textPreset = best;
+            StyleLayoutButtons();
+        }
+
+        private void StyleLayoutButtons()
+        {
+            if (autoFitButton != null)
+            {
+                autoFitButton.Text = autoFitEnabled ? "自动适配" : "手动尺寸";
+                autoFitButton.NormalBack = autoFitEnabled ? Theme.AccentSoft : Color.White;
+                autoFitButton.HoverBack = autoFitEnabled ? Theme.AccentSoft2 : Theme.AccentSoft;
+                autoFitButton.PressedBack = Theme.AccentSoft2;
+                autoFitButton.NormalFore = autoFitEnabled ? Theme.Accent : Theme.Muted;
+                autoFitButton.HoverFore = Theme.Accent;
+                autoFitButton.BorderColor = autoFitEnabled ? Theme.Accent : Theme.SoftBorder;
+                autoFitButton.Invalidate();
+            }
+            if (textSizeButton != null)
+            {
+                string[] names = new string[] { "小", "标准", "大" };
+                textSizeButton.Text = "字号 " + names[textPreset];
+                textSizeButton.Invalidate();
+            }
         }
 
         private static RoundedButton MakeZoomButton(string text, int left)
@@ -2404,6 +2708,7 @@ namespace ZplLabelLite
                     item.FontSize = newSize;
                     item.AutoWidth = true;
                     LabelRenderer.FitTextWidth(item);
+                    item.LockSize();
                 }
                 else if (item.Kind == LabelItemKind.Barcode)
                 {
@@ -2424,6 +2729,7 @@ namespace ZplLabelLite
                         maxHeight = LabelRenderer.BarcodeHeightMin;
                     }
                     item.BarcodeHeight = Clamp(startBarcodeHeight + dy, LabelRenderer.BarcodeHeightMin, maxHeight);
+                    item.LockSize();
                 }
                 else
                 {
@@ -2434,6 +2740,7 @@ namespace ZplLabelLite
                         maxSize = LabelRenderer.QrSizeMin;
                     }
                     item.QrSize = Clamp(startQrSize + grow, LabelRenderer.QrSizeMin, maxSize);
+                    item.LockSize();
                 }
             }
 
@@ -2493,6 +2800,7 @@ namespace ZplLabelLite
             {
                 item.FontSize = LabelRenderer.ClampTextSize(item.FontSize + 0.5f * direction);
                 LabelRenderer.FitTextWidth(item);
+                item.LockSize();
             }
             else if (item.Kind == LabelItemKind.Barcode)
             {
@@ -2507,6 +2815,7 @@ namespace ZplLabelLite
                     maxHeight = LabelRenderer.BarcodeHeightMin;
                 }
                 item.BarcodeHeight = Clamp(item.BarcodeHeight + 4 * direction, LabelRenderer.BarcodeHeightMin, maxHeight);
+                item.LockSize();
             }
             else
             {
@@ -2516,6 +2825,7 @@ namespace ZplLabelLite
                     maxSize = LabelRenderer.QrSizeMin;
                 }
                 item.QrSize = Clamp(item.QrSize + 10 * direction, LabelRenderer.QrSizeMin, maxSize);
+                item.LockSize();
             }
 
             Invalidate();

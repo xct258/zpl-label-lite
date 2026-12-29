@@ -39,7 +39,7 @@ namespace ZplLabelLite
                     content.Items.Add(new LabelItem(LabelItemKind.Barcode, barcode));
                 }
 
-                LabelRenderer.Arrange(content.Items);
+                LabelRenderer.Arrange(content.Items, true, 24f);
                 LabelResult result = LabelRenderer.Render(content);
                 result.Preview.Save(pngPath, ImageFormat.Png);
                 result.Preview.Dispose();

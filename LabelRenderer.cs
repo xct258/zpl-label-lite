@@ -28,6 +28,7 @@ namespace ZplLabelLite
         public LabelItemKind Kind;
         public string Text;
         public string Caption; // 说明文本（可选，显示在二维码下方或替代条码下方内容）
+        public bool SizeLocked; // 手动锁定尺寸，不参与自动缩放
 
         // 自由排版位置与尺寸（标签点阵坐标）
         public int X;
@@ -119,6 +120,44 @@ namespace ZplLabelLite
         internal void SetLayoutQrCaptionSize(float value)
         {
             qrCaptionSize = value;
+        }
+
+        public void LockSize()
+        {
+            preferredFontSize = fontSize;
+            preferredBarcodeHeight = barcodeHeight;
+            preferredBarcodeTextSize = barcodeTextSize;
+            preferredQrSize = qrSize;
+            preferredQrCaptionSize = qrCaptionSize;
+            SizeLocked = true;
+        }
+
+        internal void SetPreferredSize(float font, int barHeight, float barText, int qr, float qrCap)
+        {
+            preferredFontSize = font;
+            preferredBarcodeHeight = barHeight;
+            preferredBarcodeTextSize = barText;
+            preferredQrSize = qr;
+            preferredQrCaptionSize = qrCap;
+        }
+
+        public void UnlockSize()
+        {
+            SizeLocked = false;
+            if (Kind == LabelItemKind.Text)
+            {
+                preferredFontSize = 9f;
+            }
+            else if (Kind == LabelItemKind.Barcode)
+            {
+                preferredBarcodeHeight = 58;
+                preferredBarcodeTextSize = 7f;
+            }
+            else if (Kind == LabelItemKind.Qr)
+            {
+                preferredQrSize = 180;
+                preferredQrCaptionSize = 9f;
+            }
         }
 
         public LabelItem()
@@ -962,46 +1001,65 @@ namespace ZplLabelLite
 
         /// <summary>自动排列：纵向堆叠并居中，文字按内容宽度贴合并按对齐方式定位，条码/二维码居中。
         /// 内容总高度超出标签时，先压缩间距，再按比例自动缩小字号、条码和二维码，直到放得下。</summary>
-        public static bool Arrange(List<LabelItem> items)
+        public static bool Arrange(List<LabelItem> items, bool autoFit, float autoTextMax)
         {
             if (items == null || items.Count == 0)
             {
                 return false;
             }
 
-            ApplyAutoScale(items, 1f);
             int available = BottomLimit - TopY;
             int gap = 8;
             int count;
-            MeasureTotalHeight(items, gap, out count);
-            if (count == 0)
-            {
-                return false;
-            }
-
-            float upper = ComputeScaleUpper(items);
-            ApplyAutoScale(items, 0f);
-            int minSum = MeasureTotalHeight(items, gap, out count);
             int sum;
             bool overflow = false;
-            if (minSum > available)
+
+            if (autoFit)
             {
-                gap = 2;
-                ApplyAutoScale(items, 0f);
-                minSum = MeasureTotalHeight(items, gap, out count);
+                ApplyAutoScale(items, 1f, autoTextMax);
+                MeasureTotalHeight(items, gap, out count);
+                if (count == 0)
+                {
+                    return false;
+                }
+
+                float upper = ComputeScaleUpper(items, autoTextMax);
+                ApplyAutoScale(items, 0f, autoTextMax);
+                int minSum = MeasureTotalHeight(items, gap, out count);
                 if (minSum > available)
                 {
-                    overflow = true;
-                    sum = minSum;
+                    gap = 2;
+                    ApplyAutoScale(items, 0f, autoTextMax);
+                    minSum = MeasureTotalHeight(items, gap, out count);
+                    if (minSum > available)
+                    {
+                        overflow = true;
+                        sum = minSum;
+                    }
+                    else
+                    {
+                        sum = FitMaxScale(items, gap, available, upper, autoTextMax);
+                    }
                 }
                 else
                 {
-                    sum = FitMaxScale(items, gap, available, upper);
+                    sum = FitMaxScale(items, gap, available, upper, autoTextMax);
                 }
             }
             else
             {
-                sum = FitMaxScale(items, gap, available, upper);
+                PrepareManualSizes(items);
+                sum = MeasureTotalHeight(items, gap, out count);
+                if (count == 0)
+                {
+                    return false;
+                }
+                if (sum > available)
+                {
+                    gap = 2;
+                    sum = MeasureTotalHeight(items, gap, out count);
+                }
+                overflow = sum > available;
             }
 
             int[] heights = new int[items.Count];
@@ -1077,9 +1135,31 @@ namespace ZplLabelLite
             return overflow;
         }
 
-        /// <summary>把各项恢复到用户期望尺寸后乘上 scale，并限制在各自允许的范围内。</summary>
-        private static void ApplyAutoScale(List<LabelItem> items, float scale)
+        private static void PrepareManualSizes(List<LabelItem> items)
         {
+            for (int i = 0; i < items.Count; i++)
+            {
+                LabelItem item = items[i];
+                if (item == null || string.IsNullOrEmpty((item.Text ?? "").Trim()))
+                {
+                    continue;
+                }
+                if (item.Kind == LabelItemKind.Text)
+                {
+                    item.AutoWidth = true;
+                    FitTextFontToWidth(item, ContentWidth);
+                    item.TextWidth = MeasureTextInkWidth(item);
+                }
+            }
+        }
+
+        /// <summary>把各项恢复到用户期望尺寸后乘上 scale，并限制在各自允许的范围内；锁定项保持当前尺寸。</summary>
+        private static void ApplyAutoScale(List<LabelItem> items, float scale, float autoTextMax)
+        {
+            if (autoTextMax < TextSizeMin)
+            {
+                autoTextMax = TextSizeMin;
+            }
             for (int i = 0; i < items.Count; i++)
             {
                 LabelItem item = items[i];
@@ -1088,93 +1168,100 @@ namespace ZplLabelLite
                     continue;
                 }
                 item.RestorePreferredSize();
-                if (item.Kind == LabelItemKind.Text)
+                if (!item.SizeLocked)
                 {
-                    float size = (float)Math.Round(item.PreferredFontSize * scale * 10f) / 10f;
-                    if (size < TextSizeMin)
+                    if (item.Kind == LabelItemKind.Text)
                     {
-                        size = TextSizeMin;
-                    }
-                    if (size > TextSizeMax)
-                    {
-                        size = TextSizeMax;
-                    }
-                    item.SetLayoutFontSize(size);
-                    FitTextFontToWidth(item, ContentWidth);
-                }
-                else if (item.Kind == LabelItemKind.Barcode)
-                {
-                    int height = (int)Math.Round(item.PreferredBarcodeHeight * (double)scale);
-                    if (height < BarcodeHeightMin)
-                    {
-                        height = BarcodeHeightMin;
-                    }
-                    if (height > BarcodeHeightMax)
-                    {
-                        height = BarcodeHeightMax;
-                    }
-                    item.SetLayoutBarcodeHeight(height);
-
-                    float textSize = (float)Math.Round(item.PreferredBarcodeTextSize * scale * 10f) / 10f;
-                    if (textSize < BarcodeTextMin)
-                    {
-                        textSize = BarcodeTextMin;
-                    }
-                    if (textSize > BarcodeTextMax)
-                    {
-                        textSize = BarcodeTextMax;
-                    }
-                    item.SetLayoutBarcodeTextSize(textSize);
-                }
-                else
-                {
-                    int size = (int)Math.Round(item.PreferredQrSize * (double)scale);
-                    if (size < QrSizeMin)
-                    {
-                        size = QrSizeMin;
-                    }
-                    if (size > QrSizeMax)
-                    {
-                        size = QrSizeMax;
-                    }
-                    item.SetLayoutQrSize(size);
-
-                    if (HasCaption(item))
-                    {
-                        float captionSize = (float)Math.Round(item.PreferredQrCaptionSize * scale * 10f) / 10f;
-                        if (captionSize < QrCaptionSizeMin)
+                        float size = (float)Math.Round(item.PreferredFontSize * scale * 10f) / 10f;
+                        if (size < TextSizeMin)
                         {
-                            captionSize = QrCaptionSizeMin;
+                            size = TextSizeMin;
                         }
-                        if (captionSize > QrCaptionSizeMax)
+                        if (size > autoTextMax)
                         {
-                            captionSize = QrCaptionSizeMax;
+                            size = autoTextMax;
                         }
-                        item.SetLayoutQrCaptionSize(captionSize);
+                        item.SetLayoutFontSize(size);
+                    }
+                    else if (item.Kind == LabelItemKind.Barcode)
+                    {
+                        int height = (int)Math.Round(item.PreferredBarcodeHeight * (double)scale);
+                        if (height < BarcodeHeightMin)
+                        {
+                            height = BarcodeHeightMin;
+                        }
+                        if (height > BarcodeHeightMax)
+                        {
+                            height = BarcodeHeightMax;
+                        }
+                        item.SetLayoutBarcodeHeight(height);
+
+                        float textSize = (float)Math.Round(item.PreferredBarcodeTextSize * scale * 10f) / 10f;
+                        if (textSize < BarcodeTextMin)
+                        {
+                            textSize = BarcodeTextMin;
+                        }
+                        if (textSize > BarcodeTextMax)
+                        {
+                            textSize = BarcodeTextMax;
+                        }
+                        item.SetLayoutBarcodeTextSize(textSize);
+                    }
+                    else
+                    {
+                        int size = (int)Math.Round(item.PreferredQrSize * (double)scale);
+                        if (size < QrSizeMin)
+                        {
+                            size = QrSizeMin;
+                        }
+                        if (size > QrSizeMax)
+                        {
+                            size = QrSizeMax;
+                        }
+                        item.SetLayoutQrSize(size);
+
+                        if (HasCaption(item))
+                        {
+                            float captionSize = (float)Math.Round(item.PreferredQrCaptionSize * scale * 10f) / 10f;
+                            if (captionSize < QrCaptionSizeMin)
+                            {
+                                captionSize = QrCaptionSizeMin;
+                            }
+                            if (captionSize > QrCaptionSizeMax)
+                            {
+                                captionSize = QrCaptionSizeMax;
+                            }
+                            item.SetLayoutQrCaptionSize(captionSize);
+                        }
                     }
                 }
                 if (item.Kind == LabelItemKind.Text && !string.IsNullOrEmpty((item.Text ?? "").Trim()))
                 {
+                    FitTextFontToWidth(item, ContentWidth);
                     item.AutoWidth = true;
                     item.TextWidth = MeasureTextInkWidth(item);
                 }
             }
         }
 
-        private static float ComputeScaleUpper(List<LabelItem> items)
+        private static float ComputeScaleUpper(List<LabelItem> items, float autoTextMax)
         {
+            if (autoTextMax < TextSizeMin)
+            {
+                autoTextMax = TextSizeMin;
+            }
             float upper = 1f;
             for (int i = 0; i < items.Count; i++)
             {
                 LabelItem item = items[i];
-                if (item == null || string.IsNullOrEmpty((item.Text ?? "").Trim()))
+                if (item == null || string.IsNullOrEmpty((item.Text ?? "").Trim()) || item.SizeLocked)
                 {
                     continue;
                 }
                 float ratio;
                 if (item.Kind == LabelItemKind.Text)
                 {
-                    ratio = TextSizeMax / Math.Max(0.1f, item.PreferredFontSize);
+                    ratio = autoTextMax / Math.Max(0.1f, item.PreferredFontSize);
                 }
                 else if (item.Kind == LabelItemKind.Barcode)
                 {
@@ -1206,10 +1293,10 @@ namespace ZplLabelLite
         }
 
         /// <summary>在 [0, upper] 内二分查找能放下全部内容的最大缩放比例，使内容尽量占满标签。</summary>
-        private static int FitMaxScale(List<LabelItem> items, int gap, int available, float upper)
+        private static int FitMaxScale(List<LabelItem> items, int gap, int available, float upper, float autoTextMax)
         {
             int count;
-            ApplyAutoScale(items, upper);
+            ApplyAutoScale(items, upper, autoTextMax);
             int maxSum = MeasureTotalHeight(items, gap, out count);
             if (maxSum <= available)
             {
@@ -1220,7 +1307,7 @@ namespace ZplLabelLite
             for (int step = 0; step < 28; step++)
             {
                 float mid = (lo + hi) / 2f;
-                ApplyAutoScale(items, mid);
+                ApplyAutoScale(items, mid, autoTextMax);
                 int current = MeasureTotalHeight(items, gap, out count);
                 if (current <= available)
                 {
@@ -1231,7 +1318,7 @@ namespace ZplLabelLite
                     hi = mid;
                 }
             }
-            ApplyAutoScale(items, lo);
+            ApplyAutoScale(items, lo, autoTextMax);
             return MeasureTotalHeight(items, gap, out count);
         }
 
