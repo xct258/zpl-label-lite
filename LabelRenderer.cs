@@ -32,6 +32,7 @@ namespace ZplLabelLite
         public int X;
         public int Y;
         public int TextWidth;
+        public bool AutoWidth; // 文字宽度自动贴合内容
         public int BarcodeWidth; // 0 = 自动
 
         // 文字
@@ -53,6 +54,7 @@ namespace ZplLabelLite
             X = 18;
             Y = 16;
             TextWidth = 495;
+            AutoWidth = true;
             BarcodeWidth = 0;
             FontSize = 9f;
             Bold = false;
@@ -496,22 +498,59 @@ namespace ZplLabelLite
             return width;
         }
 
-        /// <summary>测量文字实际占用宽度，用于首次拖动时把整行文本框收窄。</summary>
+        /// <summary>测量文字实际占用宽度，用于把整行文本框收窄到内容宽度。</summary>
         public static int MeasureTextInkWidth(LabelItem item)
         {
             using (Font font = CreateTextFont(item))
             {
                 float width = MeasureWidth(ProbeGraphics, item.Text ?? "", font);
                 int result = (int)Math.Ceiling(width) + 6;
-                if (result < 80)
+                if (result < 40)
                 {
-                    result = 80;
+                    result = 40;
                 }
                 if (result > ContentWidth)
                 {
                     result = ContentWidth;
                 }
                 return result;
+            }
+        }
+
+        /// <summary>自动宽度文字按当前内容测量并收窄/放宽，保持对齐锚点。</summary>
+        public static void FitTextWidth(LabelItem item)
+        {
+            if (item == null || item.Kind != LabelItemKind.Text || !item.AutoWidth)
+            {
+                return;
+            }
+            int oldWidth = item.TextWidth;
+            int newWidth = MeasureTextInkWidth(item);
+            if (newWidth == oldWidth)
+            {
+                return;
+            }
+            if (item.Align == LabelAlign.Center)
+            {
+                item.X += (oldWidth - newWidth) / 2;
+            }
+            else if (item.Align == LabelAlign.Right)
+            {
+                item.X += oldWidth - newWidth;
+            }
+            item.TextWidth = newWidth;
+            int maxX = WidthDots - newWidth;
+            if (maxX < 0)
+            {
+                maxX = 0;
+            }
+            if (item.X > maxX)
+            {
+                item.X = maxX;
+            }
+            if (item.X < 0)
+            {
+                item.X = 0;
             }
         }
 
@@ -677,7 +716,7 @@ namespace ZplLabelLite
             }
         }
 
-        /// <summary>自动排列：纵向堆叠并居中，文字铺满内容宽度，条码/二维码居中。</summary>
+        /// <summary>自动排列：纵向堆叠并居中，文字按内容宽度贴合并按对齐方式定位，条码/二维码居中。</summary>
         public static bool Arrange(List<LabelItem> items)
         {
             if (items == null || items.Count == 0)
@@ -693,6 +732,11 @@ namespace ZplLabelLite
                 if (item == null || string.IsNullOrEmpty((item.Text ?? "").Trim()))
                 {
                     continue;
+                }
+                if (item.Kind == LabelItemKind.Text)
+                {
+                    item.AutoWidth = true;
+                    item.TextWidth = MeasureTextInkWidth(item);
                 }
                 heights[i] = ItemHeight(item);
                 count++;
@@ -740,8 +784,19 @@ namespace ZplLabelLite
 
                 if (item.Kind == LabelItemKind.Text)
                 {
-                    item.TextWidth = ContentWidth;
-                    item.X = MarginX;
+                    int width = ClampTextWidth(item);
+                    if (item.Align == LabelAlign.Center)
+                    {
+                        item.X = MarginX + Math.Max(0, (ContentWidth - width) / 2);
+                    }
+                    else if (item.Align == LabelAlign.Right)
+                    {
+                        item.X = MarginX + Math.Max(0, ContentWidth - width);
+                    }
+                    else
+                    {
+                        item.X = MarginX;
+                    }
                 }
                 else if (item.Kind == LabelItemKind.Barcode)
                 {

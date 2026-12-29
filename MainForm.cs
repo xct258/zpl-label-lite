@@ -527,6 +527,7 @@ namespace ZplLabelLite
                 {
                     SetActiveIndex(index);
                     item.FontSize = (float)size.Value;
+                    LabelRenderer.FitTextWidth(item);
                     RefreshPreview();
                 };
                 tips.SetToolTip(size, "字号（Ctrl+减号 / Ctrl+加号）");
@@ -543,6 +544,7 @@ namespace ZplLabelLite
                     }
                     SetActiveIndex(index);
                     item.Bold = !item.Bold;
+                    LabelRenderer.FitTextWidth(item);
                     StyleBoldButton(bold, item.Bold);
                     RefreshPreview();
                 };
@@ -557,7 +559,7 @@ namespace ZplLabelLite
                         return;
                     }
                     SetActiveIndex(index);
-                    item.Align = (LabelAlign)align.SelectedIndex;
+                    ApplyTextAlignment(item, (LabelAlign)align.SelectedIndex);
                     RefreshPreview();
                 };
                 tips.SetToolTip(align, "文字对齐（Ctrl+L / Ctrl+E / Ctrl+R）");
@@ -592,6 +594,7 @@ namespace ZplLabelLite
             textBox.TextChanged += delegate
             {
                 item.Text = textBox.Text;
+                LabelRenderer.FitTextWidth(item);
                 RefreshPreview();
             };
             textBox.GotFocus += delegate { SetActiveIndex(index); };
@@ -1411,6 +1414,28 @@ namespace ZplLabelLite
             preview.Invalidate();
         }
 
+        private void ApplyTextAlignment(LabelItem item, LabelAlign align)
+        {
+            item.Align = align;
+            if (item.Kind != LabelItemKind.Text || !item.AutoWidth)
+            {
+                return;
+            }
+            int width = LabelRenderer.ClampTextWidth(item);
+            if (align == LabelAlign.Center)
+            {
+                item.X = LabelRenderer.MarginX + Math.Max(0, (LabelRenderer.ContentWidth - width) / 2);
+            }
+            else if (align == LabelAlign.Right)
+            {
+                item.X = LabelRenderer.MarginX + Math.Max(0, LabelRenderer.ContentWidth - width);
+            }
+            else
+            {
+                item.X = LabelRenderer.MarginX;
+            }
+        }
+
         private void SetActiveAlignment(LabelAlign align)
         {
             LabelItem item = ActiveItem;
@@ -1418,7 +1443,7 @@ namespace ZplLabelLite
             {
                 return;
             }
-            item.Align = align;
+            ApplyTextAlignment(item, align);
             CardBinding binding = ActiveBinding;
             if (binding != null && binding.Align != null)
             {
@@ -1443,6 +1468,7 @@ namespace ZplLabelLite
                 return;
             }
             item.Bold = !item.Bold;
+            LabelRenderer.FitTextWidth(item);
             CardBinding binding = ActiveBinding;
             if (binding != null && binding.Bold != null)
             {
@@ -1464,6 +1490,7 @@ namespace ZplLabelLite
                 item.FontSize + 0.5f * direction,
                 LabelRenderer.TextSizeMin,
                 LabelRenderer.TextSizeMax);
+            LabelRenderer.FitTextWidth(item);
             if (binding != null && binding.Size != null)
             {
                 binding.Size.SetValueSilent(item.FontSize);
@@ -1955,7 +1982,12 @@ namespace ZplLabelLite
                 return;
             }
 
-            Rectangle dots = LabelRenderer.GetItemBounds(Items[activeIndex]);
+            LabelItem item = Items[activeIndex];
+            if (item == null || string.IsNullOrEmpty((item.Text ?? "").Trim()))
+            {
+                return;
+            }
+            Rectangle dots = LabelRenderer.GetItemBounds(item);
             if (dots.Width <= 0 || dots.Height <= 0)
             {
                 return;
@@ -2032,7 +2064,12 @@ namespace ZplLabelLite
             {
                 return false;
             }
-            Rectangle dots = LabelRenderer.GetItemBounds(Items[activeIndex]);
+            LabelItem active = Items[activeIndex];
+            if (active == null || string.IsNullOrEmpty((active.Text ?? "").Trim()))
+            {
+                return false;
+            }
+            Rectangle dots = LabelRenderer.GetItemBounds(active);
             if (dots.Width <= 0 || dots.Height <= 0)
             {
                 return false;
@@ -2194,6 +2231,7 @@ namespace ZplLabelLite
                         maxWidth = 40;
                     }
                     item.TextWidth = Clamp(startWidth + dx, 40, maxWidth);
+                    item.AutoWidth = false;
                 }
                 else if (item.Kind == LabelItemKind.Barcode)
                 {
@@ -2277,6 +2315,7 @@ namespace ZplLabelLite
             if (item.Kind == LabelItemKind.Text)
             {
                 item.FontSize = LabelRenderer.ClampTextSize(item.FontSize + 0.5f * direction);
+                LabelRenderer.FitTextWidth(item);
             }
             else if (item.Kind == LabelItemKind.Barcode)
             {
