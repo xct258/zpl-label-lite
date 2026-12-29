@@ -545,7 +545,7 @@ namespace ZplLabelLite
                     end = index + 1;
                 }
 
-                string line = source.Substring(index, end - index).TrimEnd();
+                string line = source.Substring(index, end - index).TrimEnd((char[])null);
                 if (line.Length > 0)
                 {
                     lines.Add(line);
