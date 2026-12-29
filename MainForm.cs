@@ -2321,6 +2321,7 @@ namespace ZplLabelLite
                     }
                     item.TextWidth = Clamp(startWidth + dx, 40, maxWidth);
                     item.AutoWidth = false;
+                    LabelRenderer.FitTextFontToWidth(item, item.TextWidth);
                 }
                 else if (item.Kind == LabelItemKind.Barcode)
                 {

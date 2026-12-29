@@ -347,17 +347,13 @@ namespace ZplLabelLite
                 int lineHeight = TextLineHeight(font);
                 int width = ClampTextWidth(item);
                 StringFormat format = FormatFor(item.Align, left, center, right);
-                List<string> lines = WrapText(g, item.Text, font, width);
-                for (int line = 0; line < lines.Count; line++)
-                {
-                    DrawText(
-                        g,
-                        lines[line],
-                        font,
-                        brush,
-                        new RectangleF(item.X, item.Y + line * lineHeight, width, lineHeight + 4),
-                        format);
-                }
+                DrawText(
+                    g,
+                    SingleLineText(item.Text),
+                    font,
+                    brush,
+                    new RectangleF(item.X, item.Y, width, lineHeight + 4),
+                    format);
             }
         }
 
@@ -671,33 +667,107 @@ namespace ZplLabelLite
             return width;
         }
 
-        /// <summary>测量文字实际占用宽度，用于把整行文本框收窄到内容宽度。</summary>
-        public static int MeasureTextInkWidth(LabelItem item)
+        private static string SingleLineText(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return "";
+            }
+            return text.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+        }
+
+        private static int MeasureTextRawWidth(LabelItem item)
         {
             using (Font font = CreateTextFont(item))
             {
-                float width = MeasureWidth(ProbeGraphics, item.Text ?? "", font);
-                int result = (int)Math.Ceiling(width) + 6;
-                if (result < 40)
-                {
-                    result = 40;
-                }
-                if (result > ContentWidth)
-                {
-                    result = ContentWidth;
-                }
-                return result;
+                float width = MeasureWidth(ProbeGraphics, SingleLineText(item.Text ?? ""), font);
+                return (int)Math.Ceiling(width) + 6;
             }
         }
 
-        /// <summary>自动宽度文字按当前内容测量并收窄/放宽，保持对齐锚点。</summary>
-        public static void FitTextWidth(LabelItem item)
+        /// <summary>测量文字实际占用宽度，用于把整行文本框收窄到内容宽度。</summary>
+        public static int MeasureTextInkWidth(LabelItem item)
         {
-            if (item == null || item.Kind != LabelItemKind.Text || !item.AutoWidth)
+            int result = MeasureTextRawWidth(item);
+            if (result < 40)
+            {
+                result = 40;
+            }
+            if (result > ContentWidth)
+            {
+                result = ContentWidth;
+            }
+            return result;
+        }
+
+        /// <summary>单行文字内容超出最大宽度时自动缩小字号。</summary>
+        public static void FitTextFontToWidth(LabelItem item, int maxWidth)
+        {
+            if (item == null || item.Kind != LabelItemKind.Text)
             {
                 return;
             }
+            if (string.IsNullOrEmpty((item.Text ?? "").Trim()))
+            {
+                return;
+            }
+            if (maxWidth < 40)
+            {
+                maxWidth = 40;
+            }
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                int width = MeasureTextRawWidth(item);
+                if (width <= maxWidth)
+                {
+                    return;
+                }
+                float current = ClampTextSize(item.FontSize);
+                if (current <= TextSizeMin + 0.001f)
+                {
+                    item.SetLayoutFontSize(TextSizeMin);
+                    return;
+                }
+                float ratio = (maxWidth - 6f) / Math.Max(6f, (float)(width - 6));
+                if (ratio < 0.05f)
+                {
+                    ratio = 0.05f;
+                }
+                float next = (float)Math.Floor(current * ratio * 10f) / 10f;
+                if (next >= current)
+                {
+                    next = current - 0.1f;
+                }
+                if (next < TextSizeMin)
+                {
+                    next = TextSizeMin;
+                }
+                if (next > TextSizeMax)
+                {
+                    next = TextSizeMax;
+                }
+                item.SetLayoutFontSize(next);
+            }
+            if (MeasureTextRawWidth(item) > maxWidth)
+            {
+                item.SetLayoutFontSize(TextSizeMin);
+            }
+        }
+
+        /// <summary>单行文字按当前内容测量并调整宽度/字号，使文本保持单行，保持对齐锚点。</summary>
+        public static void FitTextWidth(LabelItem item)
+        {
+            if (item == null || item.Kind != LabelItemKind.Text)
+            {
+                return;
+            }
+            if (!item.AutoWidth)
+            {
+                FitTextFontToWidth(item, ClampTextWidth(item));
+                return;
+            }
             int oldWidth = item.TextWidth;
+            FitTextFontToWidth(item, ContentWidth);
             int newWidth = MeasureTextInkWidth(item);
             if (newWidth == oldWidth)
             {
@@ -882,8 +952,7 @@ namespace ZplLabelLite
             using (Font font = CreateTextFont(item))
             {
                 int width = ClampTextWidth(item);
-                int lines = WrapText(ProbeGraphics, item.Text, font, width).Count;
-                int height = lines * TextLineHeight(font);
+                int height = string.IsNullOrEmpty((item.Text ?? "").Trim()) ? 0 : TextLineHeight(font);
                 return new Rectangle(item.X, item.Y, width, height);
             }
         }
@@ -1028,6 +1097,7 @@ namespace ZplLabelLite
                         size = TextSizeMax;
                     }
                     item.SetLayoutFontSize(size);
+                    FitTextFontToWidth(item, ContentWidth);
                 }
                 else if (item.Kind == LabelItemKind.Barcode)
                 {
@@ -1200,9 +1270,7 @@ namespace ZplLabelLite
             }
             using (Font font = CreateTextFont(item))
             {
-                int width = ClampTextWidth(item);
-                int lines = WrapText(ProbeGraphics, item.Text, font, width).Count;
-                return lines * TextLineHeight(font);
+                return TextLineHeight(font);
             }
         }
 
