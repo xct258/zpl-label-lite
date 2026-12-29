@@ -10,8 +10,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("45×30mm / 300dpi ZPL 标签打印工具（精简版）")]
 [assembly: AssemblyProduct("ZPL Label Lite")]
 [assembly: AssemblyCompany("ZPL Label Lite")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 
 namespace ZplLabelLite
 {
