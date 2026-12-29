@@ -996,7 +996,6 @@ namespace ZplLabelLite
             LabelItem source = FindPreviousSameKind(index, LabelItemKind.Text);
             if (source != null)
             {
-                item.FontSize = source.FontSize;
                 item.Bold = source.Bold;
                 item.Align = source.Align;
             }
@@ -1013,12 +1012,6 @@ namespace ZplLabelLite
         {
             int index = InsertIndex(LabelItemKind.Barcode);
             LabelItem item = new LabelItem(LabelItemKind.Barcode, "");
-            LabelItem source = FindPreviousSameKind(index, LabelItemKind.Barcode);
-            if (source != null)
-            {
-                item.BarcodeHeight = source.BarcodeHeight;
-                item.BarcodeTextSize = source.BarcodeTextSize;
-            }
             items.Insert(index, item);
             if (manualLayout)
             {
@@ -1032,11 +1025,6 @@ namespace ZplLabelLite
         {
             int index = InsertIndex(LabelItemKind.Qr);
             LabelItem item = new LabelItem(LabelItemKind.Qr, "");
-            LabelItem source = FindPreviousSameKind(index, LabelItemKind.Qr);
-            if (source != null)
-            {
-                item.QrSize = source.QrSize;
-            }
             items.Insert(index, item);
             if (manualLayout)
             {
@@ -1230,7 +1218,7 @@ namespace ZplLabelLite
             Color color = Theme.Muted;
             if (autoScaled && !overflow)
             {
-                text.Append(" · 已自动缩放适应标签");
+                text.Append(" · 已自动调整大小适应标签");
                 color = Theme.Accent;
             }
             if (overflow)
@@ -1462,20 +1450,20 @@ namespace ZplLabelLite
                 }
                 if (item.Kind == LabelItemKind.Text)
                 {
-                    if (item.FontSize < item.PreferredFontSize - 0.01f)
+                    if (Math.Abs(item.FontSize - item.PreferredFontSize) > 0.01f)
                     {
                         return true;
                     }
                 }
                 else if (item.Kind == LabelItemKind.Barcode)
                 {
-                    if (item.BarcodeHeight < item.PreferredBarcodeHeight ||
-                        item.BarcodeTextSize < item.PreferredBarcodeTextSize - 0.01f)
+                    if (item.BarcodeHeight != item.PreferredBarcodeHeight ||
+                        Math.Abs(item.BarcodeTextSize - item.PreferredBarcodeTextSize) > 0.01f)
                     {
                         return true;
                     }
                 }
-                else if (item.QrSize < item.PreferredQrSize)
+                else if (item.QrSize != item.PreferredQrSize)
                 {
                     return true;
                 }
