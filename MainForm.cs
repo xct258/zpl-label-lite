@@ -1170,9 +1170,12 @@ namespace ZplLabelLite
             previewTimer.Stop();
 
             bool overflow = false;
+            bool autoScaled = false;
             if (!manualLayout)
             {
                 overflow = LabelRenderer.Arrange(items);
+                SyncAllBindings();
+                autoScaled = HasAutoScaled();
             }
 
             LabelResult result;
@@ -1225,6 +1228,11 @@ namespace ZplLabelLite
             }
 
             Color color = Theme.Muted;
+            if (autoScaled && !overflow)
+            {
+                text.Append(" · 已自动缩放适应标签");
+                color = Theme.Accent;
+            }
             if (overflow)
             {
                 text.Append(" · 内容超出标签");
@@ -1370,6 +1378,38 @@ namespace ZplLabelLite
             }
         }
 
+        private void SyncBinding(LabelItem item, CardBinding binding)
+        {
+            if (item == null || binding == null)
+            {
+                return;
+            }
+            if (binding.Size != null)
+            {
+                binding.Size.SetValueSilent(item.FontSize);
+            }
+            if (binding.BarHeight != null)
+            {
+                binding.BarHeight.SetValueSilent(item.BarcodeHeight);
+            }
+            if (binding.Hrt != null)
+            {
+                binding.Hrt.SetValueSilent(item.BarcodeTextSize);
+            }
+            if (binding.QrSize != null)
+            {
+                binding.QrSize.SetValueSilent(item.QrSize);
+            }
+            if (binding.Align != null)
+            {
+                binding.Align.SelectedIndex = (int)item.Align;
+            }
+            if (binding.Bold != null)
+            {
+                StyleBoldButton(binding.Bold, item.Bold);
+            }
+        }
+
         private void SyncActive()
         {
             LabelItem item = ActiveItem;
@@ -1378,40 +1418,69 @@ namespace ZplLabelLite
             {
                 return;
             }
-
             syncing = true;
             try
             {
-                if (binding.Size != null)
-                {
-                    binding.Size.SetValueSilent(item.FontSize);
-                }
-                if (binding.BarHeight != null)
-                {
-                    binding.BarHeight.SetValueSilent(item.BarcodeHeight);
-                }
-                if (binding.Hrt != null)
-                {
-                    binding.Hrt.SetValueSilent(item.BarcodeTextSize);
-                }
-                if (binding.QrSize != null)
-                {
-                    binding.QrSize.SetValueSilent(item.QrSize);
-                }
-                if (binding.Align != null)
-                {
-                    binding.Align.SelectedIndex = (int)item.Align;
-                }
-                if (binding.Bold != null)
-                {
-                    StyleBoldButton(binding.Bold, item.Bold);
-                }
+                SyncBinding(item, binding);
             }
             finally
             {
                 syncing = false;
             }
             preview.Invalidate();
+        }
+
+        private void SyncAllBindings()
+        {
+            if (bindings.Count == 0)
+            {
+                return;
+            }
+            syncing = true;
+            try
+            {
+                int count = Math.Min(bindings.Count, items.Count);
+                for (int i = 0; i < count; i++)
+                {
+                    SyncBinding(items[i], bindings[i]);
+                }
+            }
+            finally
+            {
+                syncing = false;
+            }
+        }
+
+        private bool HasAutoScaled()
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                LabelItem item = items[i];
+                if (item == null || string.IsNullOrEmpty((item.Text ?? "").Trim()))
+                {
+                    continue;
+                }
+                if (item.Kind == LabelItemKind.Text)
+                {
+                    if (item.FontSize < item.PreferredFontSize - 0.01f)
+                    {
+                        return true;
+                    }
+                }
+                else if (item.Kind == LabelItemKind.Barcode)
+                {
+                    if (item.BarcodeHeight < item.PreferredBarcodeHeight ||
+                        item.BarcodeTextSize < item.PreferredBarcodeTextSize - 0.01f)
+                    {
+                        return true;
+                    }
+                }
+                else if (item.QrSize < item.PreferredQrSize)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void ApplyTextAlignment(LabelItem item, LabelAlign align)
