@@ -54,6 +54,9 @@ namespace ZplLabelLite
             public RoundedButton Bold;
             public SegmentControl Align;
             public RoundedButton Lock;
+            public Stepper CaptionSize;
+            public RoundedButton CaptionBold;
+            public RoundedButton BarcodeContent;
         }
 
         public MainForm()
@@ -458,6 +461,33 @@ namespace ZplLabelLite
             return button;
         }
 
+        private static void StyleBarcodeContentButton(RoundedButton button, LabelItem item)
+        {
+            if (button == null)
+            {
+                return;
+            }
+            bool show = item == null || item.ShowBarcodeContent;
+            button.Text = show ? "显示内容" : "隐藏内容";
+            if (show)
+            {
+                button.NormalBack = Theme.AccentSoft;
+                button.HoverBack = Theme.AccentSoft2;
+                button.PressedBack = Theme.AccentSoft2;
+                button.NormalFore = Theme.Accent;
+                button.HoverFore = Theme.AccentDark;
+            }
+            else
+            {
+                button.NormalBack = Color.White;
+                button.HoverBack = Theme.AccentSoft;
+                button.PressedBack = Theme.AccentSoft2;
+                button.NormalFore = Theme.Muted;
+                button.HoverFore = Theme.Accent;
+            }
+            button.Invalidate();
+        }
+
         private static void StyleLockButton(RoundedButton button, LabelItem item)
         {
             if (button == null)
@@ -609,7 +639,7 @@ namespace ZplLabelLite
 
             CardPanel card = new CardPanel();
             card.Width = CardWidth;
-            card.Height = (isQr || isBarcode) ? 118 : 86;
+            card.Height = (isQr || isBarcode) ? 148 : 86;
             card.Margin = new Padding(0, 0, 0, 10);
             card.SurfaceColor = Theme.ListBg;
 
@@ -863,6 +893,80 @@ namespace ZplLabelLite
             tips.SetToolTip(lockButton, item.SizeLocked ? "尺寸已锁定，点击恢复自动适配" : "尺寸由自动适配控制，点击锁定当前尺寸");
             card.Controls.Add(lockButton);
             binding.Lock = lockButton;
+
+            if (isQr || isBarcode)
+            {
+                const int captionRowTop = 116;
+                if (isBarcode)
+                {
+                    RoundedButton contentButton = new RoundedButton();
+                    contentButton.Left = 12;
+                    contentButton.Top = captionRowTop;
+                    contentButton.Width = 78;
+                    contentButton.Height = 24;
+                    contentButton.SurfaceColor = Theme.ListBg;
+                    contentButton.ShowBorder = false;
+                    contentButton.Radius = 6f;
+                    contentButton.Font = Theme.Ui8;
+                    contentButton.ShowFocusCue = false;
+                    contentButton.TabStop = false;
+                    StyleBarcodeContentButton(contentButton, item);
+                    contentButton.Click += delegate
+                    {
+                        if (syncing)
+                        {
+                            return;
+                        }
+                        SetActiveIndex(index);
+                        item.ShowBarcodeContent = !item.ShowBarcodeContent;
+                        StyleBarcodeContentButton(contentButton, item);
+                        RefreshPreview();
+                    };
+                    tips.SetToolTip(contentButton, "是否在条码下方显示原始条码内容");
+                    card.Controls.Add(contentButton);
+                    binding.BarcodeContent = contentButton;
+                }
+
+                Stepper captionSize = MakeStepper(
+                    card,
+                    isBarcode ? 96 : 12,
+                    captionRowTop,
+                    108,
+                    "说明",
+                    "pt",
+                    item.CaptionSize,
+                    LabelRenderer.CaptionSizeMin,
+                    LabelRenderer.CaptionSizeMax,
+                    0.5,
+                    1);
+                captionSize.ValueChanged += delegate
+                {
+                    SetActiveIndex(index);
+                    item.CaptionSize = (float)captionSize.Value;
+                    item.LockSize();
+                    RefreshPreview();
+                };
+                tips.SetToolTip(captionSize, "说明文本字号（5–24 pt），手动调整会锁定当前项尺寸");
+                binding.CaptionSize = captionSize;
+
+                RoundedButton captionBold = MakeMiniButton(card, "B", isBarcode ? 210 : 126);
+                captionBold.Top = captionRowTop;
+                captionBold.Font = Theme.Bold9;
+                StyleBoldButton(captionBold, item.CaptionBold);
+                captionBold.Click += delegate
+                {
+                    if (syncing)
+                    {
+                        return;
+                    }
+                    SetActiveIndex(index);
+                    item.CaptionBold = !item.CaptionBold;
+                    StyleBoldButton(captionBold, item.CaptionBold);
+                    RefreshPreview();
+                };
+                tips.SetToolTip(captionBold, "说明文本加粗");
+                binding.CaptionBold = captionBold;
+            }
 
             input = textBox;
             bindings.Add(binding);
@@ -1624,6 +1728,18 @@ namespace ZplLabelLite
             {
                 StyleLockButton(binding.Lock, item);
             }
+            if (binding.CaptionSize != null)
+            {
+                binding.CaptionSize.SetValueSilent(item.CaptionSize);
+            }
+            if (binding.CaptionBold != null)
+            {
+                StyleBoldButton(binding.CaptionBold, item.CaptionBold);
+            }
+            if (binding.BarcodeContent != null)
+            {
+                StyleBarcodeContentButton(binding.BarcodeContent, item);
+            }
         }
 
         private void SyncActive()
@@ -1676,6 +1792,7 @@ namespace ZplLabelLite
                 {
                     continue;
                 }
+                bool hasCaption = !string.IsNullOrEmpty((item.Caption ?? "").Trim());
                 if (item.Kind == LabelItemKind.Text)
                 {
                     if (Math.Abs(item.FontSize - item.PreferredFontSize) > 0.01f)
@@ -1686,14 +1803,14 @@ namespace ZplLabelLite
                 else if (item.Kind == LabelItemKind.Barcode)
                 {
                     if (item.BarcodeHeight != item.PreferredBarcodeHeight ||
-                        Math.Abs(item.BarcodeTextSize - item.PreferredBarcodeTextSize) > 0.01f)
+                        Math.Abs(item.BarcodeTextSize - item.PreferredBarcodeTextSize) > 0.01f ||
+                        (hasCaption && Math.Abs(item.CaptionSize - item.PreferredCaptionSize) > 0.01f))
                     {
                         return true;
                     }
                 }
                 else if (item.QrSize != item.PreferredQrSize ||
-                         (!string.IsNullOrEmpty((item.Caption ?? "").Trim()) &&
-                          Math.Abs(item.QrCaptionSize - item.PreferredQrCaptionSize) > 0.01f))
+                         (hasCaption && Math.Abs(item.CaptionSize - item.PreferredCaptionSize) > 0.01f))
                 {
                     return true;
                 }

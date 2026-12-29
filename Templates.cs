@@ -34,13 +34,15 @@ namespace ZplLabelLite
         public int BarcodeHeight;
         public float BarcodeTextSize;
         public int QrSize;
-        public float QrCaptionSize;
+        public float CaptionSize;
+        public bool CaptionBold;
+        public bool ShowBarcodeContent = true;
         public bool SizeLocked;
         public float PreferredFontSize;
         public int PreferredBarcodeHeight;
         public float PreferredBarcodeTextSize;
         public int PreferredQrSize;
-        public float PreferredQrCaptionSize;
+        public float PreferredCaptionSize;
     }
 
     internal sealed class TemplateInfo
@@ -105,13 +107,15 @@ namespace ZplLabelLite
                     row.BarcodeHeight = item.BarcodeHeight;
                     row.BarcodeTextSize = item.BarcodeTextSize;
                     row.QrSize = item.QrSize;
-                    row.QrCaptionSize = item.QrCaptionSize;
+                    row.CaptionSize = item.CaptionSize;
+                    row.CaptionBold = item.CaptionBold;
+                    row.ShowBarcodeContent = item.ShowBarcodeContent;
                     row.SizeLocked = item.SizeLocked;
                     row.PreferredFontSize = item.PreferredFontSize;
                     row.PreferredBarcodeHeight = item.PreferredBarcodeHeight;
                     row.PreferredBarcodeTextSize = item.PreferredBarcodeTextSize;
                     row.PreferredQrSize = item.PreferredQrSize;
-                    row.PreferredQrCaptionSize = item.PreferredQrCaptionSize;
+                    row.PreferredCaptionSize = item.PreferredCaptionSize;
                     data.Items.Add(row);
                 }
             }
@@ -197,13 +201,15 @@ namespace ZplLabelLite
                 item.BarcodeHeight = row.BarcodeHeight > 0 ? row.BarcodeHeight : 58;
                 item.BarcodeTextSize = row.BarcodeTextSize > 0 ? row.BarcodeTextSize : 7f;
                 item.QrSize = row.QrSize > 0 ? row.QrSize : 180;
-                item.QrCaptionSize = row.QrCaptionSize > 0 ? row.QrCaptionSize : 9f;
+                item.CaptionSize = row.CaptionSize > 0 ? row.CaptionSize : 9f;
+                item.CaptionBold = row.CaptionBold;
+                item.ShowBarcodeContent = row.ShowBarcodeContent;
                 item.SetPreferredSize(
                     row.PreferredFontSize > 0 ? row.PreferredFontSize : item.FontSize,
                     row.PreferredBarcodeHeight > 0 ? row.PreferredBarcodeHeight : item.BarcodeHeight,
                     row.PreferredBarcodeTextSize > 0 ? row.PreferredBarcodeTextSize : item.BarcodeTextSize,
                     row.PreferredQrSize > 0 ? row.PreferredQrSize : item.QrSize,
-                    row.PreferredQrCaptionSize > 0 ? row.PreferredQrCaptionSize : item.QrCaptionSize);
+                    row.PreferredCaptionSize > 0 ? row.PreferredCaptionSize : item.CaptionSize);
                 item.SizeLocked = row.SizeLocked;
                 items.Add(item);
             }
