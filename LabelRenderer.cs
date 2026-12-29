@@ -182,7 +182,7 @@ namespace ZplLabelLite
         public const int TopY = 16;
         public const int BottomLimit = 338; // 354 - 16
 
-        public const int TextSizeMin = 6;
+        public const int TextSizeMin = 3;
         public const int TextSizeMax = 72;
         public const int BarcodeHeightMin = 20;
         public const int BarcodeHeightMax = 120;
@@ -347,6 +347,8 @@ namespace ZplLabelLite
                 int lineHeight = TextLineHeight(font);
                 int width = ClampTextWidth(item);
                 StringFormat format = FormatFor(item.Align, left, center, right);
+                GraphicsState clipState = g.Save();
+                g.SetClip(new RectangleF(item.X, item.Y, width, lineHeight + 4), CombineMode.Intersect);
                 DrawText(
                     g,
                     SingleLineText(item.Text),
@@ -354,6 +356,7 @@ namespace ZplLabelLite
                     brush,
                     new RectangleF(item.X, item.Y, width, lineHeight + 4),
                     format);
+                g.Restore(clipState);
             }
         }
 

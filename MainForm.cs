@@ -1803,6 +1803,8 @@ namespace ZplLabelLite
         private int startX;
         private int startY;
         private int startWidth;
+        private int startHeight;
+        private float startFontSize;
         private int startBarcodeHeight;
         private int startQrSize;
 
@@ -2294,11 +2296,17 @@ namespace ZplLabelLite
             startX = item.X;
             startY = item.Y;
             startWidth = bounds.Width;
+            startHeight = bounds.Height;
+            startFontSize = item.FontSize;
             startBarcodeHeight = item.BarcodeHeight;
             startQrSize = item.QrSize;
             if (startWidth <= 0)
             {
                 startWidth = 100;
+            }
+            if (startHeight <= 0)
+            {
+                startHeight = 1;
             }
             Capture = true;
         }
@@ -2377,14 +2385,25 @@ namespace ZplLabelLite
             {
                 if (item.Kind == LabelItemKind.Text)
                 {
-                    int maxWidth = LabelRenderer.WidthDots - item.X;
-                    if (maxWidth < 40)
+                    float scaleX = (startWidth + dx) / (float)Math.Max(1, startWidth);
+                    float scaleY = (startHeight + dy) / (float)Math.Max(1, startHeight);
+                    float factor = Math.Abs(dx) >= Math.Abs(dy) ? scaleX : scaleY;
+                    if (factor < 0.05f)
                     {
-                        maxWidth = 40;
+                        factor = 0.05f;
                     }
-                    item.TextWidth = Clamp(startWidth + dx, 40, maxWidth);
-                    item.AutoWidth = false;
-                    LabelRenderer.FitTextFontToWidth(item, item.TextWidth);
+                    float newSize = (float)Math.Round(startFontSize * factor * 2f) / 2f;
+                    if (newSize < LabelRenderer.TextSizeMin)
+                    {
+                        newSize = LabelRenderer.TextSizeMin;
+                    }
+                    if (newSize > LabelRenderer.TextSizeMax)
+                    {
+                        newSize = LabelRenderer.TextSizeMax;
+                    }
+                    item.FontSize = newSize;
+                    item.AutoWidth = true;
+                    LabelRenderer.FitTextWidth(item);
                 }
                 else if (item.Kind == LabelItemKind.Barcode)
                 {
