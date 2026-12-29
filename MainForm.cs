@@ -602,7 +602,20 @@ namespace ZplLabelLite
                     e.SuppressKeyPress = true;
                     if (index >= items.Count - 1)
                     {
-                        AddTextItem();
+                        SetActiveIndex(index);
+                        LabelItemKind kind = items[index].Kind;
+                        if (kind == LabelItemKind.Barcode)
+                        {
+                            AddBarcodeItem(true);
+                        }
+                        else if (kind == LabelItemKind.Qr)
+                        {
+                            AddQrItem(true);
+                        }
+                        else
+                        {
+                            AddTextItem(true);
+                        }
                     }
                     else
                     {
@@ -973,10 +986,10 @@ namespace ZplLabelLite
             return items.Count;
         }
 
-        private void AddTextItem()
+        private void AddTextItem(bool empty = false)
         {
             int index = InsertIndex(LabelItemKind.Text);
-            LabelItem item = new LabelItem(LabelItemKind.Text, "新文字");
+            LabelItem item = new LabelItem(LabelItemKind.Text, empty ? "" : "新文字");
             LabelItem source = FindPreviousSameKind(index, LabelItemKind.Text);
             if (source != null)
             {
@@ -993,10 +1006,10 @@ namespace ZplLabelLite
             RefreshPreview();
         }
 
-        private void AddBarcodeItem()
+        private void AddBarcodeItem(bool empty = false)
         {
             int index = InsertIndex(LabelItemKind.Barcode);
-            LabelItem item = new LabelItem(LabelItemKind.Barcode, "123456789012");
+            LabelItem item = new LabelItem(LabelItemKind.Barcode, empty ? "" : "123456789012");
             LabelItem source = FindPreviousSameKind(index, LabelItemKind.Barcode);
             if (source != null)
             {
@@ -1012,10 +1025,10 @@ namespace ZplLabelLite
             RefreshPreview();
         }
 
-        private void AddQrItem()
+        private void AddQrItem(bool empty = false)
         {
             int index = InsertIndex(LabelItemKind.Qr);
-            LabelItem item = new LabelItem(LabelItemKind.Qr, "1234567890");
+            LabelItem item = new LabelItem(LabelItemKind.Qr, empty ? "" : "1234567890");
             LabelItem source = FindPreviousSameKind(index, LabelItemKind.Qr);
             if (source != null)
             {
